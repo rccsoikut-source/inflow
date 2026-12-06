@@ -1,0 +1,496 @@
+"use server";
+
+import { and, eq } from "drizzle-orm";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { z } from "zod";
+import { db } from "@/db";
+import { activities, contacts, leads, pipelineStages, users, type LeadSource } from "@/db/schema";
+import { hasRole, requireRole, requireUser, type CurrentUser } from "@/lib/auth";
+import { sourceLabel } from "@/lib/format";
+import { createLead, topPosition } from "@/lib/leads";
+import { formatDateTime, zonedToUtc } from "@/lib/time";
+import { getWorkspaceConfig } from "@/lib/workspace";
+import { resolveCallStatus, resolveNeedLabel } from "@/lib/workspace-types";
+
+async function loadLeadFor(user: CurrentUser, leadId: string) {
+  const [lead] = await db.select().from(leads).where(eq(leads.id, leadId)).limit(1);
+  if (!lead) throw new Error("Lead not found.");
+  if (user.role === "AGENT" && lead.ownerId && lead.ownerId !== user.id) {
+    throw new Error("This lead belongs to a teammate. Ask a manager to reassign it.");
+  }
+  return lead;
+}
+
+const log = (
+  leadId: string,
+  userId: string,
+  type: (typeof activities.$inferInsert)["type"],
+  body: string,
+  meta?: Record<string, string>,
+) => db.insert(activities).values({ leadId, userId, type, body, meta: meta ?? null });
+
+export async function moveLead(leadId: string, stageId: string, lostReason?: string) {
+  const user = await requireUser();
+  const lead = await loadLeadFor(user, leadId);
+  if (lead.stageId === stageId) return { ok: true };
+  const [to] = await db.select().from(pipelineStages).where(eq(pipelineStages.id, stageId)).limit(1);
+  const [from] = await db.select().from(pipelineStages).where(eq(pipelineStages.id, lead.stageId)).limit(1);
+  if (!to) throw new Error("Stage not found.");
+
+  await db
+    .update(leads)
+    .set({
+      stageId,
+      position: await topPosition(stageId),
+      closedAt: to.kind === "OPEN" ? null : new Date(),
+      lostReason: to.kind === "LOST" ? lostReason?.trim() || null : null,
+      ownerId: lead.ownerId ?? user.id, // whoever works an unassigned lead picks it up
+      updatedAt: new Date(),
+    })
+    .where(eq(leads.id, leadId));
+  await log(leadId, user.id, "STAGE_CHANGE", `Moved from ${from?.name ?? "?"} to ${to.name}${to.kind === "LOST" && lostReason ? `: ${lostReason}` : ""}`);
+  revalidatePath("/leads");
+  revalidatePath(`/leads/${leadId}`);
+  revalidatePath("/");
+  revalidatePath("/calendar");
+  return { ok: true };
+}
+
+const leadForm = z.object({
+  name: z.string().trim().optional().default(""),
+  phone: z
+    .string()
+    .trim()
+    .transform((v) => v.replace(/[\s-]/g, ""))
+    .refine((v) => v.length >= 6, "Enter a valid phone number."),
+  email: z.string().trim().email("That email doesn't look right.").optional().or(z.literal("")),
+  title: z.string().trim().optional().default(""),
+  value: z.coerce.number().int().min(0).optional().or(z.literal("")),
+  source: z.enum(["FACEBOOK", "INSTAGRAM", "WHATSAPP", "FACEBOOK_LEAD_AD", "WEBSITE", "REFERRAL", "MANUAL"]),
+  stageId: z.string().min(1),
+  ownerId: z.string().optional().default(""),
+  assignToMe: z.string().optional().default(""),
+  need: z.string().optional().default(""),
+  note: z.string().trim().optional().default(""),
+  stayOpen: z.string().optional().default(""),
+});
+
+export type FormState = { error?: string; ok?: boolean; leadId?: string; savedAt?: number; stayOpen?: boolean };
+
+export async function createManualLead(_: FormState, form: FormData): Promise<FormState> {
+  const [user, ws] = await Promise.all([requireUser(), getWorkspaceConfig()]);
+  const parsed = leadForm.safeParse(Object.fromEntries(form));
+  if (!parsed.success) return { error: parsed.error.issues[0]!.message };
+  const d = parsed.data;
+
+  if (ws.require11DigitPhone && !/^\d{11}$/.test(d.phone)) {
+    return { error: "Phone number must be exactly 11 digits (e.g. 01712345678)." };
+  }
+
+  const contactName = d.name || d.phone;
+  const dealTitle =
+    d.title || (d.need ? resolveNeedLabel(d.need, "en", ws.needs) : `${sourceLabel[d.source]} Lead`);
+
+  let ownerId: string | null = null;
+  if (d.assignToMe === "on" && (ws.allowSelfEscalation || hasRole(user, "MANAGER"))) {
+    ownerId = user.id;
+  } else if (hasRole(user, "MANAGER") && d.ownerId) {
+    ownerId = d.ownerId;
+  }
+
+  const [contact] = await db
+    .insert(contacts)
+    .values({ name: contactName, phone: d.phone, email: d.email || null })
+    .returning({ id: contacts.id });
+
+  const lead = await createLead({
+    contactId: contact!.id,
+    title: dealTitle,
+    source: d.source,
+    stageId: d.stageId,
+    value: d.value === "" || d.value === undefined ? null : d.value,
+    ownerId,
+    need: d.need || null,
+    createdById: user.id,
+    note: d.note
+      ? `Collected from ${sourceLabel[d.source]} by ${user.name}: ${d.note}`
+      : `Collected from ${sourceLabel[d.source]} by ${user.name}`,
+  });
+
+  revalidatePath("/leads");
+  revalidatePath("/");
+  return {
+    ok: true,
+    leadId: lead!.id,
+    savedAt: Date.now(),
+    stayOpen: d.stayOpen === "1",
+  };
+}
+
+export async function claimLead(leadId: string): Promise<FormState> {
+  const [user, ws] = await Promise.all([requireUser(), getWorkspaceConfig()]);
+  if (!ws.allowSelfEscalation && !hasRole(user, "MANAGER")) {
+    return { error: "Self-escalation is disabled by the admin." };
+  }
+  const [lead] = await db.select().from(leads).where(eq(leads.id, leadId)).limit(1);
+  if (!lead) return { error: "Lead not found." };
+  if (lead.ownerId === user.id) {
+    return { ok: true, savedAt: Date.now() };
+  }
+  if (lead.ownerId && !hasRole(user, "MANAGER")) {
+    return { error: "This lead has already been assigned to another teammate." };
+  }
+
+  await db
+    .update(leads)
+    .set({ ownerId: user.id, updatedAt: new Date() })
+    .where(eq(leads.id, leadId));
+
+  await log(leadId, user.id, "ASSIGNED", `Assigned to ${user.name} (Assign to me)`, {
+    escalatedTo: user.id,
+  });
+
+  revalidatePath("/");
+  revalidatePath("/leads");
+  revalidatePath("/calendar");
+  revalidatePath(`/leads/${leadId}`);
+  return { ok: true, savedAt: Date.now() };
+}
+
+function parseSourceText(raw: string | undefined, fallback: LeadSource): LeadSource {
+  const s = (raw ?? "").trim().toLowerCase();
+  if (!s) return fallback;
+  if (s.includes("fb") || s.includes("facebook") || s.includes("ফেসবুক")) return "FACEBOOK";
+  if (s.includes("wa") || s.includes("whatsapp") || s.includes("হোয়াটস") || s.includes("হোয়াটস")) return "WHATSAPP";
+  if (s.includes("ig") || s.includes("insta") || s.includes("ইনস্টা")) return "INSTAGRAM";
+  if (s.includes("web") || s.includes("site") || s.includes("ওয়েব") || s.includes("ওয়েব")) return "WEBSITE";
+  if (s.includes("ref") || s.includes("রেফার")) return "REFERRAL";
+  if (s.includes("phone") || s.includes("call") || s.includes("direct") || s.includes("manual") || s.includes("ফোন")) return "MANUAL";
+  return fallback;
+}
+
+export async function bulkImportLeads(input: {
+  rows: {
+    phone: string;
+    name?: string;
+    source?: string;
+    need?: string;
+    title?: string;
+    note?: string;
+  }[];
+  defaultSource: LeadSource;
+  defaultStageId: string;
+  defaultNeed?: string;
+  ownerId?: string;
+  assignToMe?: boolean;
+}) {
+  const [user, ws] = await Promise.all([requireUser(), getWorkspaceConfig()]);
+  if (!input.rows.length) {
+    return { ok: false, importedCount: 0, skippedCount: 0, errors: ["No rows provided."] };
+  }
+
+  let finalOwnerId: string | null = null;
+  if (input.assignToMe && (ws.allowSelfEscalation || hasRole(user, "MANAGER"))) {
+    finalOwnerId = user.id;
+  } else if (hasRole(user, "MANAGER") && input.ownerId) {
+    finalOwnerId = input.ownerId;
+  }
+
+  let importedCount = 0;
+  let skippedCount = 0;
+  const errors: string[] = [];
+
+  for (let idx = 0; idx < input.rows.length; idx++) {
+    const row = input.rows[idx]!;
+    const cleanPhone = (row.phone ?? "").replace(/[\s-]/g, "");
+
+    if (ws.require11DigitPhone && !/^\d{11}$/.test(cleanPhone)) {
+      skippedCount++;
+      errors.push(`Row ${idx + 1} (${row.phone || "empty"}): Must be exactly 11 digits.`);
+      continue;
+    }
+    if (!ws.require11DigitPhone && cleanPhone.length < 6) {
+      skippedCount++;
+      errors.push(`Row ${idx + 1} (${row.phone || "empty"}): Invalid phone number.`);
+      continue;
+    }
+
+    const src = parseSourceText(row.source, input.defaultSource);
+
+    // Match need by id, English label, or Bengali label
+    let matchedNeed: string | null = input.defaultNeed || null;
+    if (row.need?.trim()) {
+      const needle = row.need.trim().toLowerCase();
+      const found = ws.needs.find(
+        (n) =>
+          n.id.toLowerCase() === needle ||
+          n.labelEn.toLowerCase() === needle ||
+          n.labelBn.toLowerCase() === needle,
+      );
+      matchedNeed = found ? found.id : row.need.trim();
+    }
+
+    const contactName = row.name?.trim() || cleanPhone;
+    const dealTitle =
+      row.title?.trim() ||
+      (matchedNeed ? resolveNeedLabel(matchedNeed, "en", ws.needs) : `${sourceLabel[src]} Lead`);
+
+    const [contact] = await db
+      .insert(contacts)
+      .values({ name: contactName, phone: cleanPhone })
+      .returning({ id: contacts.id });
+
+    await createLead({
+      contactId: contact!.id,
+      title: dealTitle,
+      source: src,
+      stageId: input.defaultStageId,
+      ownerId: finalOwnerId,
+      need: matchedNeed,
+      createdById: user.id,
+      note: row.note?.trim()
+        ? `Bulk imported (${sourceLabel[src]}) by ${user.name}: ${row.note.trim()}`
+        : `Bulk imported (${sourceLabel[src]}) by ${user.name}`,
+    });
+
+    importedCount++;
+  }
+
+  revalidatePath("/leads");
+  revalidatePath("/");
+  return {
+    ok: true,
+    importedCount,
+    skippedCount,
+    errors: errors.slice(0, 15),
+  };
+}
+
+const updateForm = z.object({
+  title: z.string().trim().min(1),
+  value: z.string().trim(),
+  temperature: z.enum(["HOT", "WARM", "COLD"]),
+  ownerId: z.string(),
+  nextFollowUpAt: z.string(),
+});
+
+export async function updateLead(leadId: string, _: FormState, form: FormData): Promise<FormState> {
+  const user = await requireUser();
+  const lead = await loadLeadFor(user, leadId);
+  const parsed = updateForm.safeParse(Object.fromEntries(form));
+  if (!parsed.success) return { error: "Check the highlighted fields." };
+  const d = parsed.data;
+
+  const ownerId = hasRole(user, "MANAGER") ? d.ownerId || null : lead.ownerId ?? user.id;
+  const followUp = d.nextFollowUpAt ? zonedToUtc(d.nextFollowUpAt) : null;
+  const value = d.value === "" ? null : Math.max(0, Math.round(Number(d.value.replace(/[^\d.]/g, ""))));
+
+  await db
+    .update(leads)
+    .set({ title: d.title, value: Number.isFinite(value) ? value : null, temperature: d.temperature, ownerId, nextFollowUpAt: followUp, updatedAt: new Date() })
+    .where(eq(leads.id, leadId));
+
+  if (ownerId !== lead.ownerId) {
+    const [o] = ownerId ? await db.select({ name: users.name }).from(users).where(eq(users.id, ownerId)) : [];
+    await log(leadId, user.id, "ASSIGNED", o ? `Assigned to ${o.name}` : "Unassigned");
+  }
+  if (followUp?.getTime() !== lead.nextFollowUpAt?.getTime() && followUp) {
+    await log(leadId, user.id, "FOLLOW_UP", `Follow-up set for ${formatDateTime(followUp)}`);
+  }
+  revalidatePath(`/leads/${leadId}`);
+  revalidatePath("/leads");
+  revalidatePath("/");
+  revalidatePath("/calendar");
+  return { ok: true };
+}
+
+export async function addActivity(leadId: string, _: FormState, form: FormData): Promise<FormState> {
+  const user = await requireUser();
+  await loadLeadFor(user, leadId);
+  const body = String(form.get("body") ?? "").trim();
+  const type = z.enum(["NOTE", "CALL", "MEETING"]).catch("NOTE").parse(form.get("type"));
+  if (!body) return { error: "Write something first." };
+  await log(leadId, user.id, type, body);
+  if (type !== "NOTE") await db.update(leads).set({ lastContactAt: new Date() }).where(eq(leads.id, leadId));
+  revalidatePath(`/leads/${leadId}`);
+  revalidatePath("/");
+  return { ok: true };
+}
+
+export async function updateContact(contactId: string, leadId: string, _: FormState, form: FormData): Promise<FormState> {
+  const user = await requireUser();
+  await loadLeadFor(user, leadId);
+  const parsed = z
+    .object({
+      name: z.string().trim().min(1, "Name can't be empty."),
+      phone: z.string().trim(),
+      email: z.string().trim().email("That email doesn't look right.").or(z.literal("")),
+      company: z.string().trim(),
+    })
+    .safeParse(Object.fromEntries(form));
+  if (!parsed.success) return { error: parsed.error.issues[0]!.message };
+  const d = parsed.data;
+  await db
+    .update(contacts)
+    .set({ name: d.name, phone: d.phone || null, email: d.email || null, company: d.company || null, updatedAt: new Date() })
+    .where(eq(contacts.id, contactId));
+  revalidatePath(`/leads/${leadId}`);
+  revalidatePath("/");
+  return { ok: true };
+}
+
+export async function deleteLead(leadId: string) {
+  await requireRole("MANAGER");
+  await db.delete(leads).where(and(eq(leads.id, leadId)));
+  revalidatePath("/leads");
+  revalidatePath("/");
+  revalidatePath("/calendar");
+  redirect("/leads");
+}
+
+const callLogSchema = z.object({
+  need: z.string().trim().optional().default(""),
+  customNeed: z.string().trim().optional().default(""),
+  callStatus: z.string().trim().min(1, "Select an interest / call status."),
+  note: z.string().trim().optional().default(""),
+  nextFollowUpAt: z.string().trim().optional().default(""),
+  escalateToId: z.string().trim().optional().default(""),
+  assignToMe: z.string().trim().optional().default(""),
+});
+
+export async function logLeadCall(leadId: string, _: FormState, form: FormData): Promise<FormState> {
+  const [user, ws] = await Promise.all([requireUser(), getWorkspaceConfig()]);
+  const lead = await loadLeadFor(user, leadId);
+
+  const parsed = callLogSchema.safeParse(Object.fromEntries(form));
+  if (!parsed.success) return { error: parsed.error.issues[0]!.message };
+  const d = parsed.data;
+
+  const finalNeed =
+    d.need === "OTHER" && d.customNeed
+      ? d.customNeed
+      : d.need || lead.need || "";
+
+  const statusOpt = resolveCallStatus(d.callStatus, ws.callStatuses);
+  const followUp = d.nextFollowUpAt ? zonedToUtc(d.nextFollowUpAt) : null;
+  const canAssign = hasRole(user, "MANAGER");
+  const wantAssignToMe = d.assignToMe === "1" || d.assignToMe === "on";
+  const newOwnerId = canAssign
+    ? d.escalateToId || null
+    : lead.ownerId ?? ((wantAssignToMe && ws.allowSelfEscalation) || ws.autoAssignOnCall ? user.id : null);
+
+  const updatePatch: Partial<typeof leads.$inferInsert> = {
+    need: finalNeed || null,
+    callStatus: d.callStatus,
+    lastContactAt: new Date(),
+    updatedAt: new Date(),
+    ownerId: newOwnerId,
+  };
+
+  if (statusOpt) {
+    updatePatch.temperature = statusOpt.suggestedTemp;
+  }
+  updatePatch.nextFollowUpAt = followUp;
+
+  await db.update(leads).set(updatePatch).where(eq(leads.id, leadId));
+
+  const needText = finalNeed ? resolveNeedLabel(finalNeed, "en", ws.needs) : "";
+  const statusText = statusOpt ? statusOpt.labelEn : d.callStatus;
+  const summaryParts = [
+    `Status: ${statusText}`,
+    needText ? `Need: ${needText}` : null,
+    followUp ? `Follow-up: ${formatDateTime(followUp)}` : null,
+  ].filter(Boolean);
+
+  const activityBody = d.note
+    ? `${d.note}\n\n[${summaryParts.join(" · ")}]`
+    : summaryParts.join(" · ");
+
+  await log(leadId, user.id, "CALL", activityBody, {
+    need: finalNeed,
+    callStatus: d.callStatus,
+    followUpAt: followUp ? followUp.toISOString() : "",
+  });
+
+  if (newOwnerId !== lead.ownerId) {
+    const [o] = newOwnerId
+      ? await db.select({ name: users.name }).from(users).where(eq(users.id, newOwnerId))
+      : [];
+    await log(
+      leadId,
+      user.id,
+      "ASSIGNED",
+      o
+        ? canAssign
+          ? `Assigned to ${o.name} for follow-up`
+          : `Assigned to ${o.name} (Assign to me)`
+        : "Unassigned",
+      newOwnerId ? { escalatedTo: newOwnerId } : undefined,
+    );
+  }
+
+  revalidatePath("/");
+  revalidatePath("/calendar");
+  revalidatePath("/leads");
+  revalidatePath(`/leads/${leadId}`);
+  return { ok: true, savedAt: Date.now() };
+}
+
+export async function escalateLead(
+  leadId: string,
+  ownerId: string | null,
+  note?: string,
+  nextFollowUpAt?: string,
+): Promise<FormState> {
+  const user = await requireRole("MANAGER");
+  const lead = await loadLeadFor(user, leadId);
+
+  const cleanOwnerId = ownerId?.trim() || null;
+  const [o] = cleanOwnerId
+    ? await db
+        .select({ name: users.name })
+        .from(users)
+        .where(and(eq(users.id, cleanOwnerId), eq(users.active, true)))
+        .limit(1)
+    : [];
+
+  if (cleanOwnerId && !o) {
+    return { error: "Selected employee was not found or is inactive." };
+  }
+
+  const followUp =
+    nextFollowUpAt === undefined
+      ? lead.nextFollowUpAt
+      : nextFollowUpAt.trim()
+      ? zonedToUtc(nextFollowUpAt.trim())
+      : null;
+
+  await db
+    .update(leads)
+    .set({
+      ownerId: cleanOwnerId,
+      nextFollowUpAt: followUp ?? null,
+      updatedAt: new Date(),
+    })
+    .where(eq(leads.id, leadId));
+
+  const msg = [
+    o ? `Assigned to ${o.name} for follow-up` : "Unassigned",
+    followUp ? `Follow-up: ${formatDateTime(followUp)}` : null,
+    note?.trim() ? `Note: ${note.trim()}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  await log(leadId, user.id, "ASSIGNED", msg, {
+    escalatedTo: cleanOwnerId ?? "",
+    followUpAt: followUp ? followUp.toISOString() : "",
+  });
+
+  revalidatePath("/");
+  revalidatePath("/calendar");
+  revalidatePath("/leads");
+  revalidatePath(`/leads/${leadId}`);
+  return { ok: true, savedAt: Date.now() };
+}

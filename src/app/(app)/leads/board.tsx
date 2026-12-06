@@ -1,0 +1,347 @@
+"use client";
+
+import { DndContext, DragOverlay, PointerSensor, KeyboardSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
+import clsx from "clsx";
+import { CalendarClock, Flame } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useMemo, useState, useTransition } from "react";
+import { Dialog } from "@/components/dialog";
+import { Avatar, Button, ChannelGlyph, Input } from "@/components/ui";
+import type { LeadSource, Temperature } from "@/db/schema";
+import type { Language } from "@/lib/i18n";
+import { money, sourceLabel, sourcePlatform } from "@/lib/format";
+import { moveLead } from "./actions";
+import { AssignFollowUpButton, ClaimLeadButton } from "./assign-controls";
+
+export type BoardLead = {
+  id: string;
+  title: string;
+  stageId: string;
+  value: number | null;
+  source: LeadSource;
+  temperature: Temperature;
+  contactName: string;
+  contactPhone: string | null;
+  ownerId: string | null;
+  ownerName: string | null;
+  need: string | null;
+  needLabel: string | null;
+  callStatus: string | null;
+  callStatusLabel: string | null;
+  callStatusClass: string | null;
+  followUp: string | null; // ISO
+  followUpInput: string;
+  followUpLabel: string | null;
+};
+export type BoardStage = { id: string; name: string; color: string; kind: "OPEN" | "WON" | "LOST" };
+
+export function Board({
+  stages,
+  initial,
+  team = [],
+  canManage = false,
+  currentUserId,
+  allowSelfEscalation = true,
+  lang = "en",
+  defaultFollowUpHour = 10,
+}: {
+  stages: BoardStage[];
+  initial: BoardLead[];
+  team?: { id: string; name: string }[];
+  canManage?: boolean;
+  currentUserId?: string;
+  allowSelfEscalation?: boolean;
+  lang?: Language;
+  defaultFollowUpHour?: number;
+}) {
+  const [leads, setLeads] = useState(initial);
+  useEffect(() => {
+    setLeads(initial);
+  }, [initial]);
+  const [dragging, setDragging] = useState<BoardLead | null>(null);
+  const [pendingLost, setPendingLost] = useState<{ leadId: string; stageId: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [, start] = useTransition();
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor));
+
+  const byStage = useMemo(() => {
+    const m = new Map<string, BoardLead[]>();
+    for (const s of stages) m.set(s.id, []);
+    for (const l of leads) m.get(l.stageId)?.push(l);
+    return m;
+  }, [leads, stages]);
+
+  function commit(leadId: string, stageId: string, reason?: string) {
+    const before = leads;
+    setLeads((ls) => {
+      const moved = ls.find((l) => l.id === leadId)!;
+      return [{ ...moved, stageId }, ...ls.filter((l) => l.id !== leadId)];
+    });
+    start(async () => {
+      try {
+        await moveLead(leadId, stageId, reason);
+      } catch (e) {
+        setLeads(before);
+        setError((e as Error).message);
+      }
+    });
+  }
+
+  function onDragEnd(e: DragEndEvent) {
+    setDragging(null);
+    const stageId = e.over?.id as string | undefined;
+    const lead = leads.find((l) => l.id === e.active.id);
+    if (!stageId || !lead || lead.stageId === stageId) return;
+    if (stages.find((s) => s.id === stageId)?.kind === "LOST") setPendingLost({ leadId: lead.id, stageId });
+    else commit(lead.id, stageId);
+  }
+
+  return (
+    <>
+      {error && (
+        <p role="alert" className="mb-3 rounded-lg bg-coral-wash px-3 py-2 text-sm text-[#b23a17]">
+          {error} <button className="ml-2 underline" onClick={() => setError(null)}>Dismiss</button>
+        </p>
+      )}
+      <DndContext sensors={sensors} onDragStart={(e) => setDragging(leads.find((l) => l.id === e.active.id) ?? null)} onDragEnd={onDragEnd} onDragCancel={() => setDragging(null)}>
+        <div className="-mx-5 flex gap-3 overflow-x-auto px-5 pb-6 sm:-mx-8 sm:px-8">
+          {stages.map((s) => (
+            <Column
+              key={s.id}
+              stage={s}
+              leads={byStage.get(s.id) ?? []}
+              team={team}
+              canManage={canManage}
+              currentUserId={currentUserId}
+              allowSelfEscalation={allowSelfEscalation}
+              lang={lang}
+              defaultFollowUpHour={defaultFollowUpHour}
+            />
+          ))}
+        </div>
+        <DragOverlay dropAnimation={null}>{dragging && <CardBody lead={dragging} lifted />}</DragOverlay>
+      </DndContext>
+
+      <LostReasonDialog
+        open={!!pendingLost}
+        onCancel={() => setPendingLost(null)}
+        onConfirm={(reason) => {
+          if (pendingLost) commit(pendingLost.leadId, pendingLost.stageId, reason);
+          setPendingLost(null);
+        }}
+      />
+    </>
+  );
+}
+
+function Column({
+  stage,
+  leads,
+  team,
+  canManage,
+  currentUserId,
+  allowSelfEscalation,
+  lang,
+  defaultFollowUpHour,
+}: {
+  stage: BoardStage;
+  leads: BoardLead[];
+  team: { id: string; name: string }[];
+  canManage: boolean;
+  currentUserId?: string;
+  allowSelfEscalation: boolean;
+  lang: Language;
+  defaultFollowUpHour: number;
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: stage.id });
+  const total = leads.reduce((a, l) => a + (l.value ?? 0), 0);
+  return (
+    <section
+      ref={setNodeRef}
+      aria-label={stage.name}
+      className={clsx(
+        "flex w-[284px] shrink-0 flex-col rounded-[var(--radius-card)] p-2 transition-colors",
+        isOver ? "bg-jade-wash ring-2 ring-jade/30" : "bg-ink/[0.035]",
+      )}
+    >
+      <header className="flex items-center gap-2 px-2 pb-2.5 pt-1.5">
+        <span className="h-2.5 w-2.5 rounded-full" style={{ background: stage.color }} />
+        <h2 className="flex-1 truncate font-sans text-[14px] font-semibold tracking-normal">{stage.name}</h2>
+        <span className="tabular text-xs text-muted">{leads.length}</span>
+      </header>
+      <p className="tabular -mt-1.5 px-2 pb-2 text-xs text-muted">{money(total)}</p>
+      <ol className="flex min-h-24 flex-col gap-2">
+        {leads.map((l) => (
+          <DraggableCard
+            key={l.id}
+            lead={l}
+            team={team}
+            canManage={canManage}
+            currentUserId={currentUserId}
+            allowSelfEscalation={allowSelfEscalation}
+            lang={lang}
+            defaultFollowUpHour={defaultFollowUpHour}
+          />
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+function DraggableCard({
+  lead,
+  team,
+  canManage,
+  currentUserId,
+  allowSelfEscalation,
+  lang,
+  defaultFollowUpHour,
+}: {
+  lead: BoardLead;
+  team: { id: string; name: string }[];
+  canManage: boolean;
+  currentUserId?: string;
+  allowSelfEscalation: boolean;
+  lang: Language;
+  defaultFollowUpHour: number;
+}) {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: lead.id });
+  return (
+    <li ref={setNodeRef} {...listeners} {...attributes} className={clsx("touch-none", isDragging && "opacity-30")}>
+      <CardBody
+        lead={lead}
+        team={team}
+        canManage={canManage}
+        currentUserId={currentUserId}
+        allowSelfEscalation={allowSelfEscalation}
+        lang={lang}
+        defaultFollowUpHour={defaultFollowUpHour}
+      />
+    </li>
+  );
+}
+
+function CardBody({
+  lead,
+  lifted,
+  team = [],
+  canManage = false,
+  currentUserId,
+  allowSelfEscalation = true,
+  lang = "en",
+  defaultFollowUpHour = 10,
+}: {
+  lead: BoardLead;
+  lifted?: boolean;
+  team?: { id: string; name: string }[];
+  canManage?: boolean;
+  currentUserId?: string;
+  allowSelfEscalation?: boolean;
+  lang?: Language;
+  defaultFollowUpHour?: number;
+}) {
+  const platform = sourcePlatform[lead.source];
+  const late = lead.followUp ? new Date(lead.followUp).getTime() < Date.now() : false;
+  return (
+    <div
+      className={clsx(
+        "rounded-[11px] border border-line-soft bg-surface p-3 transition-shadow hover:border-line",
+        lifted ? "rotate-[1.5deg] shadow-[var(--shadow-lift)] ring-1 ring-line" : "",
+      )}
+    >
+      <Link href={`/leads/${lead.id}`} draggable={false} className="block">
+        <div className="flex items-start gap-2">
+          <p className="line-clamp-2 flex-1 text-[13.5px] font-semibold leading-snug">{lead.contactName}</p>
+          {lead.temperature === "HOT" && <Flame size={15} className="mt-0.5 shrink-0 text-coral" aria-label="Hot lead" />}
+        </div>
+        <p className="mt-0.5 line-clamp-2 text-[13px] text-ink-2">{lead.title}</p>
+        {(lead.callStatusLabel || lead.needLabel) && (
+          <div className="mt-2 flex flex-wrap gap-1">
+            {lead.callStatusLabel && (
+              <span className={clsx("inline-flex items-center rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ring-inset", lead.callStatusClass)}>
+                {lead.callStatusLabel}
+              </span>
+            )}
+            {lead.needLabel && (
+              <span className="inline-flex max-w-full items-center truncate rounded-full bg-sunk px-2 py-0.5 text-[10.5px] font-medium text-ink-2 ring-1 ring-line-soft">
+                {lead.needLabel}
+              </span>
+            )}
+          </div>
+        )}
+        <div className="mt-3 flex items-center gap-2 text-xs text-muted">
+          {platform && <ChannelGlyph platform={platform} size={15} className="ring-0" />}
+          <span className="truncate">{sourceLabel[lead.source]}</span>
+          <span className="tabular ml-auto font-semibold text-ink">{lead.value ? money(lead.value) : ""}</span>
+        </div>
+      </Link>
+      {(lead.followUpLabel || lead.ownerName || !lead.ownerId || canManage) && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-line-soft pt-2.5 text-xs">
+          {lead.followUpLabel && (
+            <span className={clsx("inline-flex items-center gap-1 font-medium", late ? "text-coral" : "text-ink-2")}>
+              <CalendarClock size={13} /> {lead.followUpLabel}
+            </span>
+          )}
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+            {!lead.ownerId && (allowSelfEscalation || canManage) && (
+              <ClaimLeadButton leadId={lead.id} lang={lang} compact />
+            )}
+            {canManage ? (
+              <AssignFollowUpButton
+                leadId={lead.id}
+                contactName={lead.contactName}
+                currentOwnerId={lead.ownerId}
+                currentOwnerName={lead.ownerName}
+                initialFollowUp={lead.followUpInput}
+                team={team}
+                currentUserId={currentUserId}
+                lang={lang}
+                defaultFollowUpHour={defaultFollowUpHour}
+                mode="owner"
+                compact
+              />
+            ) : (
+              lead.ownerName && (
+                <span title={lead.ownerName}>
+                  <Avatar name={lead.ownerName} size={20} />
+                </span>
+              )
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function LostReasonDialog({ open, onCancel, onConfirm }: { open: boolean; onCancel: () => void; onConfirm: (r: string) => void }) {
+  const [reason, setReason] = useState("");
+  const options = ["Price too high", "Chose a competitor", "No response", "Not a fit"];
+  return (
+    <Dialog open={open} onClose={onCancel} title="Why was this lead lost?">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          onConfirm(reason);
+          setReason("");
+        }}
+        className="space-y-4"
+      >
+        <div className="flex flex-wrap gap-2">
+          {options.map((o) => (
+            <button key={o} type="button" onClick={() => setReason(o)}
+              className={clsx("rounded-full border px-3 py-1 text-sm", reason === o ? "border-jade bg-jade-wash text-jade-deep" : "border-line hover:border-faint")}>
+              {o}
+            </button>
+          ))}
+        </div>
+        <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Or write a reason" />
+        <p className="text-xs text-muted">This helps your monthly loss report. You can leave it blank.</p>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button>
+          <Button variant="primary">Mark as lost</Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}

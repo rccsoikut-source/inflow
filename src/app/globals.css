@@ -1,0 +1,52 @@
+@import "tailwindcss";
+@import "@fontsource-variable/figtree";
+@import "@fontsource-variable/bricolage-grotesque";
+
+@theme {
+  --font-sans: "Figtree Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Bricolage Grotesque Variable", "Figtree Variable", ui-sans-serif, sans-serif;
+
+  /* Inflow palette — cool sage paper, deep jade, signal coral */
+  --color-canvas: #edf0ee;
+  --color-surface: #ffffff;
+  --color-sunk: #f5f7f6;
+  --color-ink: #18211d;
+  --color-ink-2: #34403a;
+  --color-muted: #5e6b65;
+  --color-faint: #8b9690;
+  --color-line: #d6ddd9;
+  --color-line-soft: #e5eae7;
+  --color-jade: #0b6e4f;
+  --color-jade-deep: #08543c;
+  --color-jade-wash: #e2f0ea;
+  --color-amber: #c98a00;
+  --color-amber-wash: #fbf1d9;
+  --color-coral: #e4572e;
+  --color-coral-wash: #fce8e1;
+
+  --color-fb: #1877f2;
+  --color-ig: #d62976;
+  --color-wa: #1fa855;
+
+  --radius-card: 14px;
+  --radius-control: 9px;
+  --shadow-lift: 0 1px 0 rgb(24 33 29 / 0.04), 0 8px 24px -12px rgb(24 33 29 / 0.18);
+}
+
+@layer base {
+  html { color-scheme: light; -webkit-font-smoothing: antialiased; }
+  body { @apply bg-canvas text-ink font-sans text-[14px] leading-[1.5]; font-feature-settings: "ss01", "cv11"; }
+  h1, h2, h3 { @apply font-display; letter-spacing: -0.015em; }
+  :focus-visible { outline: 2px solid var(--color-jade); outline-offset: 2px; border-radius: 6px; }
+  ::selection { background: var(--color-jade-wash); }
+  .tabular { font-variant-numeric: tabular-nums; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.animate-rise { animation: rise 260ms cubic-bezier(.2,.7,.2,1) both; }
+@keyframes pulse-ring { 0%, 100% { opacity: 1 } 50% { opacity: .45 } }
+.overdue-pulse { animation: pulse-ring 1.6s ease-in-out infinite; }
