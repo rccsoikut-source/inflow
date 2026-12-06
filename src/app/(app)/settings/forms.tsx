@@ -506,6 +506,7 @@ export function ProfileForm({
     try {
       const fd = new FormData();
       fd.append("file", file);
+      fd.append("folder", "avatars");
       const res = await fetch("/api/media", { method: "POST", body: fd });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Upload failed");
@@ -514,6 +515,7 @@ export function ProfileForm({
       setUploadError((err as Error).message);
     } finally {
       setUploading(false);
+      e.target.value = "";
     }
   };
 
