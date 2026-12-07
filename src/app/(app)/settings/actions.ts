@@ -253,8 +253,12 @@ export async function updateOwnProfile(_: State, form: FormData): Promise<State>
 
 export async function updateWorkspaceSettings(config: WorkspaceConfig): Promise<State> {
   await requireRole("ADMIN");
+  const resolvedName =
+    (config.workspaceName || config.brandName || "").trim() || DEFAULT_WORKSPACE_CONFIG.workspaceName;
   const normalized: WorkspaceConfig = {
-    brandName: config.brandName.trim() || "Inflow",
+    workspaceName: resolvedName,
+    brandName: resolvedName,
+    logoUrl: config.logoUrl?.trim() || null,
     require11DigitPhone: Boolean(config.require11DigitPhone),
     allowSelfEscalation: Boolean(config.allowSelfEscalation),
     autoAssignOnCall: Boolean(config.autoAssignOnCall),
@@ -291,6 +295,7 @@ export async function updateWorkspaceSettings(config: WorkspaceConfig): Promise<
     });
 
   revalidatePath("/", "layout");
+  revalidatePath("/login");
   revalidatePath("/leads");
   revalidatePath("/calendar");
   revalidatePath("/analytics");
@@ -308,6 +313,7 @@ export async function resetWorkspaceSettings(): Promise<State> {
       set: { value: DEFAULT_WORKSPACE_CONFIG, updatedAt: new Date() },
     });
   revalidatePath("/", "layout");
+  revalidatePath("/login");
   revalidatePath("/leads");
   revalidatePath("/settings");
   return { ok: "Reset to default workspace settings." };

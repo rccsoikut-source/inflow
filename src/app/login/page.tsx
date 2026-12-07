@@ -1,9 +1,11 @@
 import { redirect } from "next/navigation";
 import { Logo } from "@/components/logo";
 import { getCurrentUser } from "@/lib/auth";
+import { getWorkspaceConfig } from "@/lib/workspace";
 import { LoginForm } from "./login-form";
 
 export const metadata = { title: "Sign in" };
+export const dynamic = "force-dynamic";
 
 const rings = [
   { name: "Nusrat", wait: 0.18, color: "var(--color-jade)" },
@@ -13,12 +15,12 @@ const rings = [
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
   if (await getCurrentUser()) redirect("/");
-  const { next } = await searchParams;
+  const [{ next }, ws] = await Promise.all([searchParams, getWorkspaceConfig()]);
 
   return (
     <main className="grid min-h-dvh lg:grid-cols-[minmax(420px,1fr)_1.15fr]">
       <div className="flex flex-col justify-between px-8 py-10 sm:px-14">
-        <Logo />
+        <Logo name={ws.workspaceName} logoUrl={ws.logoUrl} />
         <div className="mx-auto w-full max-w-sm py-12">
           <h1 className="text-[32px] font-semibold leading-tight">Sign in to your team</h1>
           <p className="mt-2 text-muted">Manage leads, customer calls, follow-up schedules and team assignments in one place.</p>
@@ -26,7 +28,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
             <LoginForm next={next} />
           </div>
         </div>
-        <p className="text-xs text-faint">Accounts are created by your Inflow admin.</p>
+        <p className="text-xs text-faint">Accounts are created by your {ws.workspaceName} admin.</p>
       </div>
 
       <div className="relative hidden overflow-hidden bg-ink text-white lg:flex lg:flex-col lg:justify-center lg:px-16">

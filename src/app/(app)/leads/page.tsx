@@ -106,7 +106,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
   };
 
   return (
-    <div className="px-5 py-8 sm:px-8">
+    <div className={view === "board" ? "px-5 pt-5 pb-2 sm:px-8" : "px-5 py-8 sm:px-8"}>
       <PageHeader
         title={isBn ? "লিডস ও কালেকশন পুল" : "Leads & Collection Pool"}
         description={`${rows.length} ${rows.length === 1 ? "lead" : "leads"} · ${money(openValue)} open in the pipeline`}
@@ -143,7 +143,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
       />
 
       {/* Quick Pool Tabs */}
-      <div className="mb-4 flex flex-wrap gap-2">
+      <div className={view === "board" ? "mb-3 flex flex-wrap gap-2" : "mb-4 flex flex-wrap gap-2"}>
         <Link
           href={qs({ owner: undefined })}
           className={cx(
@@ -178,7 +178,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
         </Link>
       </div>
 
-      <form className="mb-5 flex flex-wrap items-center gap-2" role="search">
+      <form className={view === "board" ? "mb-3 flex flex-wrap items-center gap-2" : "mb-5 flex flex-wrap items-center gap-2"} role="search">
         <input type="hidden" name="view" value={view} />
         <Input name="q" defaultValue={sp.q} placeholder={isBn ? "নাম, ফোন, ইমেইল খুঁজুন…" : "Search name, phone, email or deal"} className="w-60 max-w-full" />
         <Select name="owner" defaultValue={sp.owner ?? ""} className="w-40">

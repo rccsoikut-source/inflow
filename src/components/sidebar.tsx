@@ -21,12 +21,14 @@ export function Sidebar({
   user,
   counts,
   lang = "en",
-  brandName = "Inflow",
+  brandName = "Rcc CRM",
+  logoUrl = null,
 }: {
   user: { name: string; role: string; jobTitle?: string | null; avatarUrl?: string | null };
   counts: { dueFollowUps: number };
   lang?: Language;
   brandName?: string;
+  logoUrl?: string | null;
 }) {
   const path = usePathname();
   const t = translations[lang];
@@ -38,7 +40,7 @@ export function Sidebar({
       {/* Desktop rail */}
       <aside className="sticky top-0 hidden h-dvh w-[224px] shrink-0 flex-col border-r border-line-soft px-3 py-5 md:flex">
         <Link href="/" className="px-2.5 pb-7">
-          <Logo name={brandName} />
+          <Logo name={brandName} logoUrl={logoUrl} />
         </Link>
         <nav className="flex flex-col gap-0.5" aria-label="Main">
           {items.map(({ href, key, icon: Icon, countKey }) => (

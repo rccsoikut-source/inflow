@@ -2,9 +2,9 @@
 
 import { DndContext, DragOverlay, PointerSensor, KeyboardSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import clsx from "clsx";
-import { CalendarClock, Flame } from "lucide-react";
+import { CalendarClock, ChevronLeft, ChevronRight, Flame } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Dialog } from "@/components/dialog";
 import { Avatar, Button, ChannelGlyph, Input } from "@/components/ui";
 import type { LeadSource, Priority, Temperature } from "@/db/schema";
@@ -64,7 +64,58 @@ export function Board({
   const [pendingLost, setPendingLost] = useState<{ leadId: string; stageId: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [, start] = useTransition();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const panState = useRef<{ active: boolean; startX: number; scrollLeft: number }>({
+    active: false,
+    startX: 0,
+    scrollLeft: 0,
+  });
+  const [isPanning, setIsPanning] = useState(false);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor));
+
+  const updateScrollButtons = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    updateScrollButtons();
+    const el = scrollRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(updateScrollButtons);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [updateScrollButtons, leads, stages]);
+
+  const scrollByAmount = (delta: number) => {
+    scrollRef.current?.scrollBy({ left: delta, behavior: "smooth" });
+  };
+
+  const handleBoardMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (!target || target.closest("[data-board-card], button, a, input, select, textarea, label")) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    panState.current = { active: true, startX: e.pageX, scrollLeft: el.scrollLeft };
+    setIsPanning(true);
+  };
+
+  const handleBoardMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!panState.current.active || !scrollRef.current) return;
+    const dx = e.pageX - panState.current.startX;
+    scrollRef.current.scrollLeft = panState.current.scrollLeft - dx;
+  };
+
+  const stopPanning = () => {
+    if (!panState.current.active) return;
+    panState.current.active = false;
+    setIsPanning(false);
+  };
 
   const byStage = useMemo(() => {
     const m = new Map<string, BoardLead[]>();
@@ -112,8 +163,42 @@ export function Board({
           {error} <button className="ml-2 underline" onClick={() => setError(null)}>Dismiss</button>
         </p>
       )}
+      <div className="mb-2 flex items-center justify-end gap-1.5">
+        <span className="mr-auto text-[11px] text-muted hidden sm:inline">
+          {lang === "bn" ? "বোর্ডের ফাঁকা জায়গায় ড্র্যাগ করে বা তীর চিহ্নে ক্লিক করে ডানে-বামে স্ক্রল করুন" : "Drag empty board space or use arrows to scroll columns"}
+        </span>
+        <button
+          type="button"
+          onClick={() => scrollByAmount(-320)}
+          disabled={!canScrollLeft}
+          aria-label="Scroll board left"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-line bg-surface text-ink-2 shadow-2xs transition hover:bg-sunk disabled:opacity-35 disabled:cursor-not-allowed"
+        >
+          <ChevronLeft size={15} />
+        </button>
+        <button
+          type="button"
+          onClick={() => scrollByAmount(320)}
+          disabled={!canScrollRight}
+          aria-label="Scroll board right"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-line bg-surface text-ink-2 shadow-2xs transition hover:bg-sunk disabled:opacity-35 disabled:cursor-not-allowed"
+        >
+          <ChevronRight size={15} />
+        </button>
+      </div>
       <DndContext sensors={sensors} onDragStart={(e) => setDragging(leads.find((l) => l.id === e.active.id) ?? null)} onDragEnd={onDragEnd} onDragCancel={() => setDragging(null)}>
-        <div className="-mx-5 flex gap-3 overflow-x-auto px-5 pb-6 sm:-mx-8 sm:px-8">
+        <div
+          ref={scrollRef}
+          onScroll={updateScrollButtons}
+          onMouseDown={handleBoardMouseDown}
+          onMouseMove={handleBoardMouseMove}
+          onMouseUp={stopPanning}
+          onMouseLeave={stopPanning}
+          className={clsx(
+            "-mx-5 flex h-[calc(100vh-220px)] min-h-[360px] items-stretch gap-3 overflow-x-auto overflow-y-hidden px-5 pb-3 sm:-mx-8 sm:px-8",
+            isPanning ? "cursor-grabbing select-none" : "cursor-grab",
+          )}
+        >
           {stages.map((s) => (
             <Column
               key={s.id}
@@ -172,17 +257,19 @@ function Column({
       ref={setNodeRef}
       aria-label={stage.name}
       className={clsx(
-        "flex w-[284px] shrink-0 flex-col rounded-[var(--radius-card)] p-2 transition-colors",
+        "flex h-full w-[284px] shrink-0 flex-col overflow-hidden rounded-[var(--radius-card)] transition-colors",
         isOver ? "bg-jade-wash ring-2 ring-jade/30" : "bg-ink/[0.035]",
       )}
     >
-      <header className="flex items-center gap-2 px-2 pb-2.5 pt-1.5">
-        <span className="h-2.5 w-2.5 rounded-full" style={{ background: stage.color }} />
-        <h2 className="flex-1 truncate font-sans text-[14px] font-semibold tracking-normal">{stage.name}</h2>
-        <span className="tabular text-xs text-muted">{leads.length}</span>
-      </header>
-      <p className="tabular -mt-1.5 px-2 pb-2 text-xs text-muted">{money(total)}</p>
-      <ol className="flex min-h-24 flex-col gap-2">
+      <div className="sticky top-0 z-10 shrink-0 border-b border-line-soft/60 bg-inherit px-3 pb-2 pt-3 backdrop-blur-xs">
+        <header className="flex items-center gap-2">
+          <span className="h-2.5 w-2.5 rounded-full" style={{ background: stage.color }} />
+          <h2 className="flex-1 truncate font-sans text-[14px] font-semibold tracking-normal">{stage.name}</h2>
+          <span className="tabular text-xs text-muted">{leads.length}</span>
+        </header>
+        <p className="tabular mt-0.5 text-xs text-muted">{money(total)}</p>
+      </div>
+      <ol className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
         {leads.map((l) => (
           <DraggableCard
             key={l.id}
@@ -222,7 +309,13 @@ function DraggableCard({
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: lead.id });
   return (
-    <li ref={setNodeRef} {...listeners} {...attributes} className={clsx("touch-none", isDragging && "opacity-30")}>
+    <li
+      ref={setNodeRef}
+      data-board-card="1"
+      {...listeners}
+      {...attributes}
+      className={clsx("touch-none cursor-auto", isDragging && "opacity-30")}
+    >
       <CardBody
         lead={lead}
         team={team}

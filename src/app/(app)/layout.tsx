@@ -18,7 +18,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   return (
     <div className="flex min-h-dvh">
-      <Sidebar user={user} counts={{ dueFollowUps: due?.n ?? 0 }} lang={lang} brandName={ws.brandName} />
+      <Sidebar
+        user={user}
+        counts={{ dueFollowUps: due?.n ?? 0 }}
+        lang={lang}
+        brandName={ws.workspaceName}
+        logoUrl={ws.logoUrl}
+      />
       <main className="min-w-0 flex-1 pb-20 md:pb-0">{children}</main>
     </div>
   );

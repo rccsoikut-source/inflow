@@ -15,7 +15,7 @@ const dir = () => path.resolve(/*turbopackIgnore: true*/ process.env.UPLOAD_DIR 
 export const ALLOWED = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "video/mp4": "mp4", "video/quicktime": "mov" } as const;
 export const MAX_BYTES = 100 * 1024 * 1024;
 
-export type UploadFolder = "media" | "avatars";
+export type UploadFolder = "media" | "avatars" | "logos";
 
 export async function saveUpload(file: File, folder: UploadFolder = "media"): Promise<string> {
   const ext = ALLOWED[file.type as keyof typeof ALLOWED];

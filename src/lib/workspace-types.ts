@@ -25,7 +25,9 @@ export type LeadSourceOption = {
 };
 
 export type WorkspaceConfig = {
+  workspaceName: string;
   brandName: string;
+  logoUrl: string | null;
   require11DigitPhone: boolean;
   allowSelfEscalation: boolean;
   autoAssignOnCall: boolean;
@@ -116,7 +118,9 @@ export const DEFAULT_LEAD_SOURCES: LeadSourceOption[] = [
 ];
 
 export const DEFAULT_WORKSPACE_CONFIG: WorkspaceConfig = {
-  brandName: "Inflow",
+  workspaceName: "Rcc CRM",
+  brandName: "Rcc CRM",
+  logoUrl: null,
   require11DigitPhone: true,
   allowSelfEscalation: true,
   autoAssignOnCall: true,

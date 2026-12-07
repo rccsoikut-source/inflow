@@ -1,8 +1,20 @@
 "use client";
 
 import { ArrowDown, ArrowUp, Camera, Loader2, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useActionState, useEffect, useRef, useState, useTransition } from "react";
+import { Logo } from "@/components/logo";
 import { Avatar, Button, Field, Input, Select, Textarea, cx } from "@/components/ui";
+
+async function uploadImageFile(file: File, folder: "avatars" | "logos"): Promise<string> {
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("folder", folder);
+  const res = await fetch("/api/media", { method: "POST", body: fd });
+  const data = (await res.json()) as { url?: string; error?: string };
+  if (!res.ok || !data.url) throw new Error(data.error || "Upload failed");
+  return data.url;
+}
 import {
   type CustomerTagConfig,
   type InboxTabConfig,
@@ -504,13 +516,8 @@ export function ProfileForm({
     setUploading(true);
     setUploadError(null);
     try {
-      const fd = new FormData();
-      fd.append("file", file);
-      fd.append("folder", "avatars");
-      const res = await fetch("/api/media", { method: "POST", body: fd });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Upload failed");
-      setAvatarUrl(data.url);
+      const url = await uploadImageFile(file, "avatars");
+      setAvatarUrl(url);
     } catch (err) {
       setUploadError((err as Error).message);
     } finally {
@@ -605,23 +612,60 @@ export function WorkspaceCustomizationForm({
   initialConfig: WorkspaceConfig;
   lang?: Language;
 }) {
+  const router = useRouter();
   const isBn = lang === "bn";
   const [config, setConfig] = useState<WorkspaceConfig>(initialConfig);
   const [pending, start] = useTransition();
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [logoError, setLogoError] = useState<string | null>(null);
   const [msg, setMsg] = useState<State>({});
+  const logoInputRef = useRef<HTMLInputElement>(null);
+
+  const persistConfig = (nextConfig: WorkspaceConfig) => {
+    start(async () => {
+      const res = await updateWorkspaceSettings(nextConfig);
+      setMsg(res);
+      if (res.ok) router.refresh();
+    });
+  };
 
   const handleSave = () => {
-    start(async () => {
-      setMsg(await updateWorkspaceSettings(config));
-    });
+    persistConfig(config);
   };
 
   const handleReset = () => {
     start(async () => {
       const res = await resetWorkspaceSettings();
-      if (res.ok) setConfig(DEFAULT_WORKSPACE_CONFIG);
+      if (res.ok) {
+        setConfig(DEFAULT_WORKSPACE_CONFIG);
+        router.refresh();
+      }
       setMsg(res);
     });
+  };
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingLogo(true);
+    setLogoError(null);
+    try {
+      const url = await uploadImageFile(file, "logos");
+      const nextConfig = { ...config, logoUrl: url };
+      setConfig(nextConfig);
+      persistConfig(nextConfig);
+    } catch (err) {
+      setLogoError((err as Error).message);
+    } finally {
+      setUploadingLogo(false);
+      e.target.value = "";
+    }
+  };
+
+  const handleRemoveLogo = () => {
+    const nextConfig = { ...config, logoUrl: null };
+    setConfig(nextConfig);
+    persistConfig(nextConfig);
   };
 
   const toggleSource = (id: string) => {
@@ -644,19 +688,90 @@ export function WorkspaceCustomizationForm({
 
   return (
     <div className="space-y-8">
-      {/* Branding & General */}
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field
-          label={isBn ? "প্রতিষ্ঠান / ব্র্যান্ডের নাম" : "Organization / Brand Name"}
-          hint={isBn ? "সাইডবার ও মেনুতে এই নামটি দেখাবে।" : "Displayed in the top-left navigation bar."}
-        >
-          <Input
-            value={config.brandName}
-            onChange={(e) => setConfig({ ...config, brandName: e.target.value })}
-            placeholder="e.g. Shikor Academy"
-          />
-        </Field>
+      {/* White-Label Branding Card */}
+      <div className="rounded-[var(--radius-card)] border border-line-soft bg-sunk/40 p-5 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-semibold text-ink">
+              {isBn ? "ব্র্যান্ডিং ও লোগো (Branding)" : "Branding"}
+            </h3>
+            <p className="text-xs text-muted mt-0.5">
+              {isBn
+                ? "কাস্টম ওয়ার্কস্পেস নাম ও লোগো সেট করুন — সাইডবার, লগইন পেজ ও ব্রাউজার টাইটেলে এটি দেখাবে।"
+                : "Customize your workspace name and logo across the sidebar header, login screen, and browser title."}
+            </p>
+          </div>
+          <div className="rounded-lg border border-line-soft bg-surface px-3 py-2">
+            <Logo name={config.workspaceName || "Rcc CRM"} logoUrl={config.logoUrl} />
+          </div>
+        </div>
 
+        <div className="grid gap-5 sm:grid-cols-2">
+          <Field
+            label={isBn ? "সিআরএম / ওয়ার্কস্পেস নাম (Workspace Name)" : "Workspace / CRM Name"}
+            hint={isBn ? "সাইডবার, লগইন স্ক্রিন এবং ব্রাউজার ট্যাবে দেখাবে।" : "Shown in top-left sidebar, login page, and browser tab."}
+          >
+            <Input
+              value={config.workspaceName}
+              onChange={(e) =>
+                setConfig({
+                  ...config,
+                  workspaceName: e.target.value,
+                  brandName: e.target.value,
+                })
+              }
+              placeholder="Rcc CRM"
+            />
+          </Field>
+
+          <div className="space-y-1.5">
+            <span className="block text-[13px] font-medium text-ink-2">
+              {isBn ? "কাস্টম লোগো (Logo Image)" : "Workspace Logo"}
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={logoInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={handleLogoUpload}
+                className="hidden"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={uploadingLogo || pending}
+                onClick={() => logoInputRef.current?.click()}
+              >
+                {uploadingLogo ? <Loader2 size={14} className="animate-spin" /> : <Camera size={14} />}
+                <span>{isBn ? "লোগো আপলোড করুন" : "Upload Logo"}</span>
+              </Button>
+              {config.logoUrl && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={uploadingLogo || pending}
+                  onClick={handleRemoveLogo}
+                >
+                  <Trash2 size={13} />
+                  <span>{isBn ? "লোগো সরান" : "Remove Logo"}</span>
+                </Button>
+              )}
+              <Button type="button" size="sm" variant="primary" disabled={pending || uploadingLogo} onClick={handleSave}>
+                {isBn ? "ব্র্যান্ডিং সেভ করুন" : "Save Branding"}
+              </Button>
+            </div>
+            <p className="text-xs text-muted">
+              {isBn ? "JPG, PNG বা WebP (স্কয়ার ছবি সবচেয়ে ভালো দেখায়)।" : "JPG, PNG, or WebP. Square images look best."}
+            </p>
+            {logoError && <p className="text-xs text-coral">{logoError}</p>}
+          </div>
+        </div>
+      </div>
+
+      {/* General Timing */}
+      <div className="grid gap-4 sm:grid-cols-2">
         <Field
           label={isBn ? "ডিফল্ট ফলো-আপ সময়" : "Default Quick Follow-up Hour"}
           hint={isBn ? "কুইক ফলো-আপ প্রিসেটে এই সময় ব্যবহার হবে।" : "Used as default time for Tomorrow/Week presets."}
