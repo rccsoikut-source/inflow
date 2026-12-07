@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/db";
-import { activities, contacts, leads, pipelineStages, users, type LeadSource } from "@/db/schema";
+import { activities, contacts, leads, pipelineStages, users, type LeadSource, type Priority } from "@/db/schema";
 import { hasRole, requireRole, requireUser, type CurrentUser } from "@/lib/auth";
 import { sourceLabel } from "@/lib/format";
 import { createLead, topPosition } from "@/lib/leads";
@@ -492,5 +492,25 @@ export async function escalateLead(
   revalidatePath("/calendar");
   revalidatePath("/leads");
   revalidatePath(`/leads/${leadId}`);
+  return { ok: true, savedAt: Date.now() };
+}
+
+export async function updateLeadPriority(leadId: string, priority: Priority): Promise<FormState> {
+  const parsed = z.enum(["LOW", "MEDIUM", "HIGH"]).safeParse(priority);
+  if (!parsed.success) return { error: "Invalid priority value." };
+
+  const user = await requireUser();
+  const lead = await loadLeadFor(user, leadId);
+  if (lead.priority === parsed.data) return { ok: true, savedAt: Date.now() };
+
+  await db
+    .update(leads)
+    .set({ priority: parsed.data, updatedAt: new Date() })
+    .where(eq(leads.id, leadId));
+
+  revalidatePath("/leads");
+  revalidatePath(`/leads/${leadId}`);
+  revalidatePath("/");
+  revalidatePath("/calendar");
   return { ok: true, savedAt: Date.now() };
 }

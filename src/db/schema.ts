@@ -37,6 +37,7 @@ export const leadSourceEnum = pgEnum("lead_source", [
   "MANUAL",
 ]);
 export const temperatureEnum = pgEnum("temperature", ["HOT", "WARM", "COLD"]);
+export const priorityEnum = pgEnum("priority", ["LOW", "MEDIUM", "HIGH"]);
 export const activityTypeEnum = pgEnum("activity_type", [
   "CREATED",
   "NOTE",
@@ -71,6 +72,7 @@ export type Role = (typeof roleEnum.enumValues)[number];
 export type Platform = (typeof platformEnum.enumValues)[number];
 export type LeadSource = (typeof leadSourceEnum.enumValues)[number];
 export type Temperature = (typeof temperatureEnum.enumValues)[number];
+export type Priority = (typeof priorityEnum.enumValues)[number];
 export type ConversationStatus = (typeof conversationStatusEnum.enumValues)[number];
 export type PostStatus = (typeof postStatusEnum.enumValues)[number];
 export type ActivityType = (typeof activityTypeEnum.enumValues)[number];
@@ -186,6 +188,7 @@ export const leads = pgTable(
     ownerId: text("owner_id").references(() => users.id, { onDelete: "set null" }),
     source: leadSourceEnum("source").notNull().default("MANUAL"),
     temperature: temperatureEnum("temperature").notNull().default("WARM"),
+    priority: priorityEnum("priority").notNull().default("MEDIUM"),
     /** Whole currency units */
     value: integer("value"),
     currency: text("currency").notNull().default("BDT"),
@@ -209,6 +212,7 @@ export const leads = pgTable(
     index("leads_stage_pos_idx").on(t.stageId, t.position),
     index("leads_owner_idx").on(t.ownerId),
     index("leads_followup_idx").on(t.nextFollowUpAt),
+    index("leads_priority_idx").on(t.priority),
   ],
 );
 

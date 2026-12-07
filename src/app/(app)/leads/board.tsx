@@ -7,11 +7,12 @@ import Link from "next/link";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { Dialog } from "@/components/dialog";
 import { Avatar, Button, ChannelGlyph, Input } from "@/components/ui";
-import type { LeadSource, Temperature } from "@/db/schema";
+import type { LeadSource, Priority, Temperature } from "@/db/schema";
 import type { Language } from "@/lib/i18n";
 import { money, sourceLabel, sourcePlatform } from "@/lib/format";
 import { moveLead } from "./actions";
 import { AssignFollowUpButton, ClaimLeadButton } from "./assign-controls";
+import { HighPriorityDot, PRIORITY_ORDER, PrioritySelect } from "./priority-control";
 
 export type BoardLead = {
   id: string;
@@ -20,6 +21,7 @@ export type BoardLead = {
   value: number | null;
   source: LeadSource;
   temperature: Temperature;
+  priority: Priority;
   contactName: string;
   contactPhone: string | null;
   ownerId: string | null;
@@ -68,8 +70,15 @@ export function Board({
     const m = new Map<string, BoardLead[]>();
     for (const s of stages) m.set(s.id, []);
     for (const l of leads) m.get(l.stageId)?.push(l);
+    for (const list of m.values()) {
+      list.sort((a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority]);
+    }
     return m;
   }, [leads, stages]);
+
+  function handlePriorityChange(leadId: string, priority: Priority) {
+    setLeads((ls) => ls.map((l) => (l.id === leadId ? { ...l, priority } : l)));
+  }
 
   function commit(leadId: string, stageId: string, reason?: string) {
     const before = leads;
@@ -116,6 +125,7 @@ export function Board({
               allowSelfEscalation={allowSelfEscalation}
               lang={lang}
               defaultFollowUpHour={defaultFollowUpHour}
+              onPriorityChange={handlePriorityChange}
             />
           ))}
         </div>
@@ -143,6 +153,7 @@ function Column({
   allowSelfEscalation,
   lang,
   defaultFollowUpHour,
+  onPriorityChange,
 }: {
   stage: BoardStage;
   leads: BoardLead[];
@@ -152,6 +163,7 @@ function Column({
   allowSelfEscalation: boolean;
   lang: Language;
   defaultFollowUpHour: number;
+  onPriorityChange: (leadId: string, priority: Priority) => void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: stage.id });
   const total = leads.reduce((a, l) => a + (l.value ?? 0), 0);
@@ -181,6 +193,7 @@ function Column({
             allowSelfEscalation={allowSelfEscalation}
             lang={lang}
             defaultFollowUpHour={defaultFollowUpHour}
+            onPriorityChange={onPriorityChange}
           />
         ))}
       </ol>
@@ -196,6 +209,7 @@ function DraggableCard({
   allowSelfEscalation,
   lang,
   defaultFollowUpHour,
+  onPriorityChange,
 }: {
   lead: BoardLead;
   team: { id: string; name: string }[];
@@ -204,6 +218,7 @@ function DraggableCard({
   allowSelfEscalation: boolean;
   lang: Language;
   defaultFollowUpHour: number;
+  onPriorityChange: (leadId: string, priority: Priority) => void;
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: lead.id });
   return (
@@ -216,6 +231,7 @@ function DraggableCard({
         allowSelfEscalation={allowSelfEscalation}
         lang={lang}
         defaultFollowUpHour={defaultFollowUpHour}
+        onPriorityChange={onPriorityChange}
       />
     </li>
   );
@@ -230,6 +246,7 @@ function CardBody({
   allowSelfEscalation = true,
   lang = "en",
   defaultFollowUpHour = 10,
+  onPriorityChange,
 }: {
   lead: BoardLead;
   lifted?: boolean;
@@ -239,19 +256,25 @@ function CardBody({
   allowSelfEscalation?: boolean;
   lang?: Language;
   defaultFollowUpHour?: number;
+  onPriorityChange?: (leadId: string, priority: Priority) => void;
 }) {
   const platform = sourcePlatform[lead.source];
   const late = lead.followUp ? new Date(lead.followUp).getTime() < Date.now() : false;
+  const isHigh = lead.priority === "HIGH";
   return (
     <div
       className={clsx(
-        "rounded-[11px] border border-line-soft bg-surface p-3 transition-shadow hover:border-line",
+        "rounded-[11px] border p-3 transition-shadow",
+        isHigh
+          ? "border-purple-200 border-l-4 border-l-purple-600 bg-purple-50/70 hover:border-purple-300"
+          : "border-line-soft bg-surface hover:border-line",
         lifted ? "rotate-[1.5deg] shadow-[var(--shadow-lift)] ring-1 ring-line" : "",
       )}
     >
       <Link href={`/leads/${lead.id}`} draggable={false} className="block">
         <div className="flex items-start gap-2">
-          <p className="line-clamp-2 flex-1 text-[13.5px] font-semibold leading-snug">{lead.contactName}</p>
+          <p className="line-clamp-2 flex-1 text-[13.5px] font-semibold leading-snug text-ink">{lead.contactName}</p>
+          {isHigh && <HighPriorityDot />}
           {lead.temperature === "HOT" && <Flame size={15} className="mt-0.5 shrink-0 text-coral" aria-label="Hot lead" />}
         </div>
         <p className="mt-0.5 line-clamp-2 text-[13px] text-ink-2">{lead.title}</p>
@@ -275,8 +298,14 @@ function CardBody({
           <span className="tabular ml-auto font-semibold text-ink">{lead.value ? money(lead.value) : ""}</span>
         </div>
       </Link>
-      {(lead.followUpLabel || lead.ownerName || !lead.ownerId || canManage) && (
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-line-soft pt-2.5 text-xs">
+          <PrioritySelect
+            leadId={lead.id}
+            value={lead.priority}
+            onOptimisticChange={onPriorityChange ? (next) => onPriorityChange(lead.id, next) : undefined}
+            lang={lang}
+            compact
+          />
           {lead.followUpLabel && (
             <span className={clsx("inline-flex items-center gap-1 font-medium", late ? "text-coral" : "text-ink-2")}>
               <CalendarClock size={13} /> {lead.followUpLabel}
@@ -309,7 +338,6 @@ function CardBody({
             )}
           </div>
         </div>
-      )}
     </div>
   );
 }

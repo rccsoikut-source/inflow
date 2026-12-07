@@ -1,21 +1,21 @@
-import { and, asc, count, eq, ilike, isNull, or, type SQL } from "drizzle-orm";
-import { LayoutGrid, List, PhoneCall } from "lucide-react";
+import { and, asc, count, eq, ilike, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
+import { LayoutGrid, List } from "lucide-react";
 import Link from "next/link";
-import { Avatar, Badge, Card, ChannelGlyph, EmptyState, Input, PageHeader, Select, buttonClass, cx } from "@/components/ui";
+import { Card, EmptyState, Input, PageHeader, Select, buttonClass, cx } from "@/components/ui";
 import { db } from "@/db";
 import { contacts, leads, pipelineStages, users, type LeadSource } from "@/db/schema";
 import { hasRole, requireUser } from "@/lib/auth";
-import { money, sourceLabel, sourcePlatform } from "@/lib/format";
+import { money, sourceLabel } from "@/lib/format";
 import { getLanguage } from "@/lib/i18n-server";
 import { leadScope } from "@/lib/scope";
 import { dayKey, formatDate, formatTime, toLocalInput } from "@/lib/time";
 import { getWorkspaceConfig } from "@/lib/workspace";
 import { resolveCallStatus, resolveNeedLabel } from "@/lib/workspace-types";
-import { AssignFollowUpButton, ClaimLeadButton } from "./assign-controls";
 import { Board, type BoardLead } from "./board";
 import { BulkImportButton } from "./bulk-import";
-import { QuickCallButton } from "./call-logger";
+import { ExportLeadsButton } from "./export-leads-button";
 import { ExportFollowUpsButton } from "./export-report-button";
+import { LeadsTable } from "./leads-table";
 import { NewLeadButton } from "./new-lead";
 
 export const metadata = { title: "Leads" };
@@ -43,7 +43,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
     filters.push(or(ilike(leads.title, q), ilike(contacts.name, q), ilike(contacts.phone, q), ilike(contacts.email, q)));
   }
 
-  const [stages, rows, team, [poolCount]] = await Promise.all([
+  const [stages, rows, team, [poolCount], distinctNeedRows] = await Promise.all([
     db.select().from(pipelineStages).orderBy(asc(pipelineStages.position)),
     db
       .select({ lead: leads, contact: contacts, owner: { id: users.id, name: users.name } })
@@ -51,10 +51,23 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
       .innerJoin(contacts, eq(contacts.id, leads.contactId))
       .leftJoin(users, eq(users.id, leads.ownerId))
       .where(and(...filters))
-      .orderBy(asc(leads.position)),
+      .orderBy(
+        sql`CASE WHEN ${leads.priority} = 'HIGH' THEN 0 WHEN ${leads.priority} = 'MEDIUM' THEN 1 ELSE 2 END`,
+        asc(leads.position),
+      ),
     db.select({ id: users.id, name: users.name }).from(users).where(eq(users.active, true)).orderBy(asc(users.name)),
     db.select({ n: count() }).from(leads).where(and(isNull(leads.closedAt), isNull(leads.ownerId))),
+    db.selectDistinct({ need: leads.need }).from(leads).where(and(leadScope(user), isNotNull(leads.need))),
   ]);
+
+  const knownNeedIds = new Set(ws.needs.map((n) => n.id));
+  const exportCategories = [
+    ...ws.needs.map((n) => ({ id: n.id, label: isBn ? n.labelBn : n.labelEn })),
+    ...distinctNeedRows
+      .map((r) => r.need)
+      .filter((n): n is string => Boolean(n && !knownNeedIds.has(n)))
+      .map((n) => ({ id: n, label: n })),
+  ];
 
   const today = dayKey(new Date());
   const boardLeads: BoardLead[] = rows.map(({ lead, contact, owner }) => {
@@ -66,6 +79,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
       value: lead.value,
       source: lead.source,
       temperature: lead.temperature,
+      priority: lead.priority,
       contactName: contact.name,
       contactPhone: contact.phone,
       ownerId: lead.ownerId,
@@ -98,7 +112,12 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
         description={`${rows.length} ${rows.length === 1 ? "lead" : "leads"} · ${money(openValue)} open in the pipeline`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <ExportFollowUpsButton ownerId={canManage ? "ALL" : user.id} lang={lang} />
+            <ExportLeadsButton categories={exportCategories} todayKey={today} lang={lang} />
+            <ExportFollowUpsButton
+              ownerId={canManage ? "ALL" : user.id}
+              lang={lang}
+              label={isBn ? "ফলো-আপ রিপোর্ট" : "Follow-up Report"}
+            />
             <BulkImportButton
               stages={stages.filter((s) => s.kind === "OPEN")}
               team={team}
@@ -215,113 +234,18 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
       ) : rows.length === 0 ? (
         <Card><EmptyState title="No leads match" body="Try clearing the filters, or add a lead by hand." /></Card>
       ) : (
-        <Card className="overflow-x-auto">
-          <table className="w-full min-w-[920px] text-left">
-            <thead className="border-b border-line-soft text-[13px] text-muted">
-              <tr>
-                <th className="px-5 py-3 font-medium">Contact</th>
-                <th className="px-3 py-3 font-medium">Deal & Need</th>
-                <th className="px-3 py-3 font-medium">Call Status</th>
-                <th className="px-3 py-3 font-medium">Stage</th>
-                <th className="px-3 py-3 text-right font-medium">Value</th>
-                <th className="px-3 py-3 font-medium">Follow-up</th>
-                <th className="px-3 py-3 font-medium">Owner</th>
-                <th className="px-5 py-3 text-right font-medium">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line-soft">
-              {boardLeads.map((l) => {
-                const st = stageMap.get(l.stageId)!;
-                const p = sourcePlatform[l.source];
-                return (
-                  <tr key={l.id} className="hover:bg-sunk">
-                    <td className="px-5 py-3">
-                      <Link href={`/leads/${l.id}`} className="font-semibold hover:underline block">{l.contactName}</Link>
-                      {l.contactPhone && (
-                        <a href={`tel:${l.contactPhone}`} className="inline-flex items-center gap-1 text-xs text-muted hover:text-jade">
-                          <PhoneCall size={11} /> {l.contactPhone}
-                        </a>
-                      )}
-                    </td>
-                    <td className="max-w-[240px] px-3 py-3">
-                      <p className="truncate text-ink-2">{l.title}</p>
-                      {l.needLabel && (
-                        <span className="mt-0.5 inline-block rounded bg-sunk px-1.5 py-0.5 text-[11px] font-medium text-muted ring-1 ring-line-soft">
-                          {l.needLabel}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-3 py-3">
-                      {l.callStatusLabel ? (
-                        <span className={cx("inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset", l.callStatusClass)}>
-                          {l.callStatusLabel}
-                        </span>
-                      ) : (
-                        <span className="text-xs text-faint">—</span>
-                      )}
-                    </td>
-                    <td className="px-3 py-3">
-                      <Badge><span className="h-2 w-2 rounded-full" style={{ background: st.color }} />{st.name}</Badge>
-                      <span className="mt-1 flex items-center gap-1 text-[11px] text-muted">
-                        {p && <ChannelGlyph platform={p} size={12} className="ring-0" />}{sourceLabel[l.source]}
-                      </span>
-                    </td>
-                    <td className="tabular px-3 py-3 text-right font-medium">{l.value ? money(l.value) : "—"}</td>
-                    <td className={cx("px-3 py-3 text-[13px]", l.followUp && new Date(l.followUp) < new Date() ? "font-semibold text-coral" : "text-ink-2")}>{l.followUpLabel ?? "—"}</td>
-                    <td className="px-3 py-3">
-                      {canManage ? (
-                        <AssignFollowUpButton
-                          leadId={l.id}
-                          contactName={l.contactName}
-                          currentOwnerId={l.ownerId}
-                          currentOwnerName={l.ownerName}
-                          initialFollowUp={l.followUpInput}
-                          team={team}
-                          currentUserId={user.id}
-                          lang={lang}
-                          defaultFollowUpHour={ws.defaultFollowUpHour}
-                          mode="owner"
-                        />
-                      ) : l.ownerName ? (
-                        <span className="inline-flex items-center gap-2 text-sm">
-                          <Avatar name={l.ownerName} size={22} />
-                          {l.ownerName.split(" ")[0]}
-                        </span>
-                      ) : (
-                        <span className="text-xs text-muted">{isBn ? "আনঅ্যাসাইনড" : "Unassigned"}</span>
-                      )}
-                    </td>
-                    <td className="px-5 py-3 text-right">
-                      <div className="inline-flex items-center justify-end gap-1.5">
-                        {l.ownerId !== user.id && (canManage || (!l.ownerId && ws.allowSelfEscalation)) && (
-                          <ClaimLeadButton leadId={l.id} lang={lang} compact />
-                        )}
-                        <QuickCallButton
-                          leadId={l.id}
-                          contactName={l.contactName}
-                          phone={l.contactPhone}
-                          initialNeed={l.need}
-                          initialCallStatus={l.callStatus}
-                          initialFollowUp={l.followUpInput}
-                          initialOwnerId={l.ownerId}
-                          team={team}
-                          canAssign={canManage}
-                          currentUserId={user.id}
-                          allowSelfEscalation={ws.allowSelfEscalation}
-                          lang={lang}
-                          needs={ws.needs}
-                          callStatuses={ws.callStatuses}
-                          defaultFollowUpHour={ws.defaultFollowUpHour}
-                          compact
-                        />
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </Card>
+        <LeadsTable
+          initial={boardLeads}
+          stages={stages}
+          team={team}
+          canManage={canManage}
+          currentUserId={user.id}
+          allowSelfEscalation={ws.allowSelfEscalation}
+          lang={lang}
+          needs={ws.needs}
+          callStatuses={ws.callStatuses}
+          defaultFollowUpHour={ws.defaultFollowUpHour}
+        />
       )}
     </div>
   );

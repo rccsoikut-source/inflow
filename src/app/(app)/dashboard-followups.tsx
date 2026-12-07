@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, PhoneCall, Users } from "lucide-react";
 import Link from "next/link";
 import { Avatar, Badge, Card, cx } from "@/components/ui";
+import type { Priority } from "@/db/schema";
 import type { Language } from "@/lib/i18n";
 import {
   DEFAULT_CALL_STATUSES,
@@ -14,10 +15,12 @@ import {
 import { AssignFollowUpButton, ClaimLeadButton } from "./leads/assign-controls";
 import { QuickCallButton } from "./leads/call-logger";
 import { ExportFollowUpsButton } from "./leads/export-report-button";
+import { HighPriorityDot, PrioritySelect, sortByPriority } from "./leads/priority-control";
 
 export type DashboardFollowUpLead = {
   id: string;
   title: string;
+  priority: Priority;
   contactName: string;
   contactPhone: string | null;
   stageName: string;
@@ -358,11 +361,16 @@ export function TeamFollowUpMonitor({
   allowSelfEscalation?: boolean;
 }) {
   const isBn = lang === "bn";
+  const [items, setItems] = useState(leads);
   const [selectedOwner, setSelectedOwner] = useState<string>(canManage ? "ALL" : currentUserId);
+
+  useEffect(() => {
+    setItems(leads);
+  }, [leads]);
 
   const statsByOwner = useMemo(() => {
     const map = new Map<string, { total: number; overdue: number }>();
-    for (const l of leads) {
+    for (const l of items) {
       const key = l.ownerId ?? "UNASSIGNED";
       const cur = map.get(key) ?? { total: 0, overdue: 0 };
       cur.total += 1;
@@ -370,13 +378,17 @@ export function TeamFollowUpMonitor({
       map.set(key, cur);
     }
     return map;
-  }, [leads]);
+  }, [items]);
 
   const filtered = useMemo(() => {
-    if (selectedOwner === "ALL") return leads;
-    if (selectedOwner === "UNASSIGNED") return leads.filter((l) => !l.ownerId);
-    return leads.filter((l) => l.ownerId === selectedOwner);
-  }, [leads, selectedOwner]);
+    const base =
+      selectedOwner === "ALL"
+        ? items
+        : selectedOwner === "UNASSIGNED"
+        ? items.filter((l) => !l.ownerId)
+        : items.filter((l) => l.ownerId === selectedOwner);
+    return sortByPriority(base);
+  }, [items, selectedOwner]);
 
   return (
     <Card className="overflow-hidden">
@@ -423,7 +435,7 @@ export function TeamFollowUpMonitor({
                 : "border-line bg-surface text-muted hover:text-ink",
             )}
           >
-            {isBn ? "সবাই" : "All Team"} ({leads.length})
+            {isBn ? "সবাই" : "All Team"} ({items.length})
           </button>
           {team.map((u) => {
             const st = statsByOwner.get(u.id) ?? { total: 0, overdue: 0 };
@@ -506,6 +518,7 @@ export function TeamFollowUpMonitor({
             <thead className="border-b border-line-soft text-[12px] text-muted bg-canvas/30">
               <tr>
                 <th className="px-5 py-2.5 font-medium">{isBn ? "লিড ও ফোন" : "Lead & Phone"}</th>
+                <th className="px-3 py-2.5 font-medium">{isBn ? "প্রায়োরিটি" : "Priority"}</th>
                 <th className="px-3 py-2.5 font-medium">{isBn ? "প্রয়োজন (Need)" : "Requirement / Need"}</th>
                 <th className="px-3 py-2.5 font-medium">{isBn ? "আগ্রহের অবস্থা" : "Interest Status"}</th>
                 <th className="px-3 py-2.5 font-medium">{isBn ? "সর্বশেষ নোট" : "Latest Note"}</th>
@@ -516,17 +529,39 @@ export function TeamFollowUpMonitor({
             </thead>
             <tbody className="divide-y divide-line-soft text-sm">
               {filtered.map((l) => (
-                <tr key={l.id} className="hover:bg-sunk/50">
+                <tr
+                  key={l.id}
+                  className={cx(
+                    "transition-colors",
+                    l.priority === "HIGH"
+                      ? "border-l-4 border-l-purple-600 bg-purple-50/70 hover:bg-purple-100/60"
+                      : "hover:bg-sunk/50",
+                  )}
+                >
                   <td className="px-5 py-3">
-                    <Link href={`/leads/${l.id}`} className="font-semibold text-ink hover:underline block">
-                      {l.contactName}
-                    </Link>
+                    <div className="flex items-center gap-2">
+                      <Link href={`/leads/${l.id}`} className="font-semibold text-ink hover:underline">
+                        {l.contactName}
+                      </Link>
+                      {l.priority === "HIGH" && <HighPriorityDot />}
+                    </div>
                     <span className="block text-xs text-muted truncate max-w-[190px]">{l.title}</span>
                     {l.contactPhone && (
                       <a href={`tel:${l.contactPhone}`} className="mt-0.5 inline-flex items-center gap-1 text-xs font-medium text-jade hover:underline">
                         <PhoneCall size={11} /> {l.contactPhone}
                       </a>
                     )}
+                  </td>
+                  <td className="px-3 py-3">
+                    <PrioritySelect
+                      leadId={l.id}
+                      value={l.priority}
+                      onOptimisticChange={(next) =>
+                        setItems((prev) => prev.map((x) => (x.id === l.id ? { ...x, priority: next } : x)))
+                      }
+                      lang={lang}
+                      compact
+                    />
                   </td>
                   <td className="px-3 py-3">
                     {l.needLabel ? (

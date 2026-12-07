@@ -9,15 +9,18 @@ export function ExportFollowUpsButton({
   ownerId = "ALL",
   lang = "en",
   compact = false,
+  label,
 }: {
   ownerId?: string;
   lang?: Language;
   compact?: boolean;
+  label?: string;
 }) {
   const isBn = lang === "bn";
   const [scope, setScope] = useState<"today" | "7d" | "30d" | "all">("today");
 
   const href = `/api/reports/followups?scope=${scope}&ownerId=${encodeURIComponent(ownerId)}`;
+  const buttonText = label ?? (isBn ? "Excel এক্সপোর্ট" : "Export Excel");
 
   return (
     <div className="inline-flex items-center gap-1.5">
@@ -39,7 +42,7 @@ export function ExportFollowUpsButton({
         title={isBn ? "নোটসহ এক্সেল শিটে ডাউনলোড করুন" : "Download Excel report (.xlsx) with all notes"}
       >
         <FileDown size={15} className="text-jade" />
-        <span>{isBn ? "Excel এক্সপোর্ট" : "Export Excel"}</span>
+        <span>{buttonText}</span>
       </a>
     </div>
   );

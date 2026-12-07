@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lte, sum } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lte, sql, sum } from "drizzle-orm";
 import { db } from "@/db";
 import { activities, leads, pipelineStages, users } from "@/db/schema";
 import { hasRole, requireUser } from "@/lib/auth";
@@ -43,7 +43,11 @@ export default async function TodayPage() {
   const [allOpenLeads, team, stages, [newLeads], [openLeadsCount], [callsWeek], [pipeline]] = await Promise.all([
     db.query.leads.findMany({
       where: and(isNull(leads.closedAt), leadScope(user)),
-      orderBy: [asc(leads.nextFollowUpAt), desc(leads.updatedAt)],
+      orderBy: [
+        sql`CASE WHEN ${leads.priority} = 'HIGH' THEN 0 WHEN ${leads.priority} = 'MEDIUM' THEN 1 ELSE 2 END`,
+        asc(leads.nextFollowUpAt),
+        desc(leads.updatedAt),
+      ],
       limit: 120,
       with: {
         contact: { columns: { name: true, phone: true } },
@@ -81,6 +85,7 @@ export default async function TodayPage() {
     return {
       id: l.id,
       title: l.title,
+      priority: l.priority,
       contactName: l.contact.name,
       contactPhone: l.contact.phone,
       stageName: l.stage.name,

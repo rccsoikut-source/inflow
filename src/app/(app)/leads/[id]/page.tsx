@@ -13,6 +13,7 @@ import { getWorkspaceConfig } from "@/lib/workspace";
 import { resolveCallStatus, resolveNeedLabel } from "@/lib/workspace-types";
 import { AssignFollowUpButton, ClaimLeadButton } from "../assign-controls";
 import { CallLoggerForm } from "../call-logger";
+import { HighPriorityDot, PrioritySelect } from "../priority-control";
 import { ActivityComposer, ContactForm, DealForm, StageStepper } from "./client";
 
 export const dynamic = "force-dynamic";
@@ -56,6 +57,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
         <div className="min-w-0 flex-1">
           <h1 className="flex flex-wrap items-center gap-2 text-[28px] font-semibold leading-tight">
             {lead.contact.name}
+            {lead.priority === "HIGH" && <HighPriorityDot label={isBn ? "হাই প্রায়োরিটি" : "High priority"} />}
             {lead.temperature === "HOT" && <Flame size={20} className="text-coral" aria-label="Hot lead" />}
             {statusOpt && (
               <span className={cx("inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset", statusOpt.badgeClass)}>
@@ -87,6 +89,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
+          <PrioritySelect leadId={lead.id} value={lead.priority} lang={lang} disabled={!editable} />
           {canAssignToMe && <ClaimLeadButton leadId={lead.id} lang={lang} />}
           {canManage && (
             <AssignFollowUpButton
