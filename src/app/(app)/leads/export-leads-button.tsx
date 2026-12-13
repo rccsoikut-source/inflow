@@ -237,8 +237,8 @@ export function ExportLeadsButton({
 
           <p className="text-xs text-muted">
             {isBn
-              ? "ডাউনলোড হওয়া .xlsx ফাইলে Name, Phone Number (০ সহ টেক্সট ফরম্যাটে) ও Category কলাম থাকবে।"
-              : "Exports clean Name, Phone Number (preserved as text with leading zeros), and Category columns."}
+              ? "ডাউনলোড হওয়া .xlsx ফাইলে Name, Phone Number (০ সহ টেক্সট ফরম্যাটে), Category, Handled By এবং সর্বশেষ ২টি নোট থাকবে।"
+              : "Exports Name, Phone Number (text with leading zeros), Category, Handled By, and the last 2 notes."}
           </p>
 
           {error && (

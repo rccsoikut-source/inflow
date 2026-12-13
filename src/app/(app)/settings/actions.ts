@@ -79,6 +79,9 @@ export async function addTeammate(_: State, form: FormData): Promise<State> {
   const [exists] = await db.select({ id: users.id }).from(users).where(eq(users.email, d.data.email));
   if (exists) return { error: "Someone with that email is already on the team." };
   await db.insert(users).values({ name: d.data.name, email: d.data.email, role: d.data.role, passwordHash: await bcrypt.hash(d.data.password, 12) });
+  revalidatePath("/settings");
+  revalidatePath("/leads");
+  revalidatePath("/");
   return done(`Added ${d.data.name}. Share the temporary password with them privately.`);
 }
 

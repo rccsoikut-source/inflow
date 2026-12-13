@@ -1,18 +1,26 @@
-import { and, asc, count, desc, eq, gte, isNull, lt, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNull, lt, sql, type SQL } from "drizzle-orm";
 import { NextResponse, type NextRequest } from "next/server";
 import * as XLSX from "xlsx";
 import { db } from "@/db";
-import { contacts, leads } from "@/db/schema";
+import { activities, leads } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { getLanguage } from "@/lib/i18n-server";
 import { leadScope } from "@/lib/scope";
-import { addDaysKey, dayKey, startOfDayUtc } from "@/lib/time";
+import { addDaysKey, dayKey, formatDateTime, startOfDayUtc } from "@/lib/time";
 import { getWorkspaceConfig } from "@/lib/workspace";
 import { resolveNeedLabel } from "@/lib/workspace-types";
 
 export const dynamic = "force-dynamic";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function formatExportNote(
+  act: { body: string; createdAt: Date; type: string; user: { name: string } | null } | undefined,
+) {
+  if (!act) return "";
+  const who = act.user?.name ? `${act.user.name} · ` : "";
+  return `[${formatDateTime(act.createdAt)} · ${who}${act.type}] ${act.body.trim()}`;
+}
 
 export async function GET(req: NextRequest) {
   const user = await getCurrentUser();
@@ -50,30 +58,47 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ count: total?.n ?? 0 });
   }
 
-  const rows = await db
-    .select({
-      contactName: contacts.name,
-      contactPhone: contacts.phone,
-      need: leads.need,
-    })
-    .from(leads)
-    .innerJoin(contacts, eq(contacts.id, leads.contactId))
-    .where(and(...where))
-    .orderBy(
+  const rows = await db.query.leads.findMany({
+    where: and(...where),
+    orderBy: [
       sql`CASE WHEN ${leads.priority} = 'HIGH' THEN 0 WHEN ${leads.priority} = 'MEDIUM' THEN 1 ELSE 2 END`,
       desc(leads.createdAt),
       asc(leads.position),
-    );
-
-  const sheetRows = rows.map((r) => ({
-    Name: r.contactName || "",
-    "Phone Number": r.contactPhone ? String(r.contactPhone) : "",
-    Category: r.need ? resolveNeedLabel(r.need, lang, ws.needs) : lang === "bn" ? "ক্যাটাগরি নেই" : "Uncategorized",
-  }));
-
-  const wsSheet = XLSX.utils.json_to_sheet(sheetRows, {
-    header: ["Name", "Phone Number", "Category"],
+    ],
+    with: {
+      contact: { columns: { name: true, phone: true } },
+      owner: { columns: { name: true } },
+      activities: {
+        where: inArray(activities.type, ["NOTE", "CALL", "MEETING", "FOLLOW_UP", "CREATED"]),
+        orderBy: desc(activities.createdAt),
+        with: { user: { columns: { name: true } } },
+      },
+    },
   });
+
+  const headers = ["Name", "Phone Number", "Category", "Handled By", "Last Note 1", "Last Note 2"];
+
+  const sheetRows = rows.map((r) => {
+    const noteCandidates = r.activities.filter((a) => {
+      if (a.type !== "CREATED") return true;
+      const body = a.body.trim();
+      return body !== "" && body !== "Lead created";
+    });
+    const lastTwo = noteCandidates.slice(0, 2);
+    const lastInteractionActor = r.activities.find((a) => a.type !== "CREATED" && a.user?.name)?.user?.name;
+    const handledBy = r.owner?.name ?? (lastInteractionActor ? `${lastInteractionActor} (Pool)` : "Unassigned");
+
+    return {
+      Name: r.contact?.name || "",
+      "Phone Number": r.contact?.phone ? String(r.contact.phone) : "",
+      Category: r.need ? resolveNeedLabel(r.need, lang, ws.needs) : lang === "bn" ? "ক্যাটাগরি নেই" : "Uncategorized",
+      "Handled By": handledBy,
+      "Last Note 1": formatExportNote(lastTwo[0]),
+      "Last Note 2": formatExportNote(lastTwo[1]),
+    };
+  });
+
+  const wsSheet = XLSX.utils.json_to_sheet(sheetRows, { header: headers });
 
   // Preserve leading zeros (e.g., 017...) by forcing column B cells to text format
   for (let rowIdx = 1; rowIdx <= sheetRows.length; rowIdx++) {
@@ -85,7 +110,14 @@ export async function GET(req: NextRequest) {
       cell.z = "@";
     }
   }
-  wsSheet["!cols"] = [{ wch: 28 }, { wch: 18 }, { wch: 30 }];
+  wsSheet["!cols"] = [
+    { wch: 24 },
+    { wch: 16 },
+    { wch: 24 },
+    { wch: 22 },
+    { wch: 42 },
+    { wch: 42 },
+  ];
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, wsSheet, "Leads");

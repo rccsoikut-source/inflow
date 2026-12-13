@@ -32,7 +32,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
   const filters: (SQL | undefined)[] = [leadScope(user)];
   if (sp.owner === "me") filters.push(eq(leads.ownerId, user.id));
   else if (sp.owner === "none") filters.push(isNull(leads.ownerId));
-  else if (sp.owner && canManage) filters.push(eq(leads.ownerId, sp.owner));
+  else if (sp.owner) filters.push(eq(leads.ownerId, sp.owner));
 
   if (sp.source && sp.source in sourceLabel) filters.push(eq(leads.source, sp.source as LeadSource));
   if (sp.callStatus) filters.push(eq(leads.callStatus, sp.callStatus));
@@ -114,7 +114,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
           <div className="flex flex-wrap items-center gap-2">
             <ExportLeadsButton categories={exportCategories} todayKey={today} lang={lang} />
             <ExportFollowUpsButton
-              ownerId={canManage ? "ALL" : user.id}
+              ownerId={sp.owner === "me" ? user.id : sp.owner === "none" ? "UNASSIGNED" : sp.owner || "ALL"}
               lang={lang}
               label={isBn ? "ফলো-আপ রিপোর্ট" : "Follow-up Report"}
             />
@@ -185,7 +185,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
           <option value="">{isBn ? "সবাই (Everyone)" : "Everyone"}</option>
           <option value="me">{isBn ? "আমার লিডস" : "My leads"}</option>
           <option value="none">{isBn ? "কালেক্টেড পুল (Unassigned)" : "Collected Pool (Unassigned)"}</option>
-          {canManage && team.map((u) => (
+          {team.map((u) => (
             <option key={u.id} value={u.id}>{u.name}</option>
           ))}
         </Select>

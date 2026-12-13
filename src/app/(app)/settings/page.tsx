@@ -151,7 +151,7 @@ async function TeamTab({ meId }: { meId: string }) {
       <Card className="p-5">
         <h2 className="text-base font-semibold">Add a teammate</h2>
         <p className="mb-4 text-sm text-muted">
-          Agents see leads escalated/assigned to them and unassigned leads. Managers see everything and can edit the pipeline. Admins also customize workspace rules and manage the team.
+          Agents can view all previous leads, follow-ups, and reports across the team, claim unassigned leads, and update leads assigned to them. Managers see everything and can assign or edit any lead and pipeline stage. Admins also customize workspace branding, rules, and team members.
         </p>
         <AddTeammateForm />
       </Card>

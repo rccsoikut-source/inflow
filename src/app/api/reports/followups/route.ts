@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import * as XLSX from "xlsx";
 import { db } from "@/db";
 import { activities, leads } from "@/db/schema";
-import { getCurrentUser, hasRole } from "@/lib/auth";
+import { getCurrentUser } from "@/lib/auth";
 import { sourceLabel } from "@/lib/format";
 import { getLanguage } from "@/lib/i18n-server";
 import { addDaysKey, dayKey, formatDateTime, startOfDayUtc } from "@/lib/time";
@@ -20,7 +20,6 @@ export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const scope = sp.get("scope") ?? "today"; // today | 7d | 30d | all
   const ownerFilter = sp.get("ownerId") ?? "ALL";
-  const canManage = hasRole(user, "MANAGER");
 
   const now = new Date();
   const today = dayKey(now);
@@ -37,10 +36,6 @@ export async function GET(req: NextRequest) {
     actWhere.push(gte(activities.createdAt, startOfDayUtc(addDaysKey(today, -6))));
   } else if (scope === "30d") {
     actWhere.push(gte(activities.createdAt, startOfDayUtc(addDaysKey(today, -29))));
-  }
-
-  if (!canManage) {
-    actWhere.push(eq(activities.userId, user.id));
   }
 
   const rows = await db.query.activities.findMany({
@@ -64,11 +59,12 @@ export async function GET(req: NextRequest) {
     },
   });
 
-  const filteredRows = canManage && ownerFilter !== "ALL"
-    ? ownerFilter === "UNASSIGNED"
-      ? rows.filter((r) => !r.lead?.ownerId)
-      : rows.filter((r) => r.userId === ownerFilter || r.lead?.ownerId === ownerFilter)
-    : rows;
+  const filteredRows =
+    ownerFilter !== "ALL"
+      ? ownerFilter === "UNASSIGNED"
+        ? rows.filter((r) => !r.lead?.ownerId)
+        : rows.filter((r) => r.userId === ownerFilter || r.lead?.ownerId === ownerFilter)
+      : rows;
 
   const sheetRows = filteredRows.map((a, idx) => {
     const lead = a.lead;

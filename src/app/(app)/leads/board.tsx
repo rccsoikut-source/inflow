@@ -307,14 +307,15 @@ function DraggableCard({
   defaultFollowUpHour: number;
   onPriorityChange: (leadId: string, priority: Priority) => void;
 }) {
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: lead.id });
+  const canEdit = canManage || !lead.ownerId || lead.ownerId === currentUserId;
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: lead.id, disabled: !canEdit });
   return (
     <li
       ref={setNodeRef}
       data-board-card="1"
-      {...listeners}
-      {...attributes}
-      className={clsx("touch-none cursor-auto", isDragging && "opacity-30")}
+      {...(canEdit ? listeners : {})}
+      {...(canEdit ? attributes : {})}
+      className={clsx(canEdit ? "touch-none cursor-auto" : "cursor-auto", isDragging && "opacity-30")}
     >
       <CardBody
         lead={lead}
@@ -398,6 +399,7 @@ function CardBody({
             onOptimisticChange={onPriorityChange ? (next) => onPriorityChange(lead.id, next) : undefined}
             lang={lang}
             compact
+            disabled={!canManage && Boolean(lead.ownerId && lead.ownerId !== currentUserId)}
           />
           {lead.followUpLabel && (
             <span className={clsx("inline-flex items-center gap-1 font-medium", late ? "text-coral" : "text-ink-2")}>

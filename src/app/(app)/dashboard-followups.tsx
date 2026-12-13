@@ -310,24 +310,36 @@ export function DashboardFollowUpCalendar({
                         compact
                       />
                     )}
-                    <QuickCallButton
-                      leadId={l.id}
-                      contactName={l.contactName}
-                      phone={l.contactPhone}
-                      initialNeed={l.need}
-                      initialCallStatus={l.callStatus}
-                      initialFollowUp={l.followUpInput}
-                      initialOwnerId={l.ownerId}
-                      team={team}
-                      canAssign={canManage}
-                      currentUserId={currentUserId}
-                      allowSelfEscalation={allowSelfEscalation}
-                      lang={lang}
-                      needs={needs}
-                      callStatuses={callStatuses}
-                      defaultFollowUpHour={defaultFollowUpHour}
-                      compact
-                    />
+                    {(() => {
+                      const canEdit = canManage || !l.ownerId || l.ownerId === currentUserId;
+                      return canEdit ? (
+                        <QuickCallButton
+                          leadId={l.id}
+                          contactName={l.contactName}
+                          phone={l.contactPhone}
+                          initialNeed={l.need}
+                          initialCallStatus={l.callStatus}
+                          initialFollowUp={l.followUpInput}
+                          initialOwnerId={l.ownerId}
+                          team={team}
+                          canAssign={canManage}
+                          currentUserId={currentUserId}
+                          allowSelfEscalation={allowSelfEscalation}
+                          lang={lang}
+                          needs={needs}
+                          callStatuses={callStatuses}
+                          defaultFollowUpHour={defaultFollowUpHour}
+                          compact
+                        />
+                      ) : (
+                        <Link
+                          href={`/leads/${l.id}`}
+                          className="inline-flex h-7 items-center rounded-[var(--radius-control)] border border-line bg-surface px-2 text-xs font-medium text-ink-2 hover:border-faint"
+                        >
+                          {isBn ? "দেখুন" : "View"}
+                        </Link>
+                      );
+                    })()}
                   </div>
                 </li>
               ))}
@@ -362,7 +374,8 @@ export function TeamFollowUpMonitor({
 }) {
   const isBn = lang === "bn";
   const [items, setItems] = useState(leads);
-  const [selectedOwner, setSelectedOwner] = useState<string>(canManage ? "ALL" : currentUserId);
+  const hasOwnLeads = leads.some((l) => l.ownerId === currentUserId);
+  const [selectedOwner, setSelectedOwner] = useState<string>(canManage || !hasOwnLeads ? "ALL" : currentUserId);
 
   useEffect(() => {
     setItems(leads);
@@ -415,29 +428,47 @@ export function TeamFollowUpMonitor({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          <ExportFollowUpsButton ownerId={canManage ? selectedOwner : currentUserId} lang={lang} compact />
+          <ExportFollowUpsButton ownerId={selectedOwner} lang={lang} compact />
           <Link href="/leads?view=list" className="text-xs font-medium text-jade hover:underline">
             {isBn ? "সব লিডস দেখুন" : "Open leads list"}
           </Link>
         </div>
       </div>
 
-      {/* Employee Filter Pills */}
-      {canManage ? (
-        <div className="flex gap-1.5 overflow-x-auto border-b border-line-soft bg-canvas/50 px-5 py-2.5">
+      {/* Employee Filter Pills (visible to all team members so new users see previous team leads) */}
+      <div className="flex gap-1.5 overflow-x-auto border-b border-line-soft bg-canvas/50 px-5 py-2.5">
+        <button
+          type="button"
+          onClick={() => setSelectedOwner("ALL")}
+          className={cx(
+            "shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition",
+            selectedOwner === "ALL"
+              ? "border-ink bg-ink text-white"
+              : "border-line bg-surface text-muted hover:text-ink",
+          )}
+        >
+          {isBn ? "সবাই" : "All Team"} ({items.length})
+        </button>
+        {!canManage && (
           <button
             type="button"
-            onClick={() => setSelectedOwner("ALL")}
+            onClick={() => setSelectedOwner(currentUserId)}
             className={cx(
-              "shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition",
-              selectedOwner === "ALL"
-                ? "border-ink bg-ink text-white"
-                : "border-line bg-surface text-muted hover:text-ink",
+              "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition",
+              selectedOwner === currentUserId
+                ? "border-jade bg-jade text-white"
+                : "border-line bg-surface text-ink-2 hover:border-faint",
             )}
           >
-            {isBn ? "সবাই" : "All Team"} ({items.length})
+            <span>{isBn ? "আমার লিডস" : "My Leads"}</span>
+            <span className={cx("tabular rounded-full px-1.5 text-[10px] font-semibold", selectedOwner === currentUserId ? "bg-white/20 text-white" : "bg-sunk text-muted")}>
+              {statsByOwner.get(currentUserId)?.total ?? 0}
+            </span>
           </button>
-          {team.map((u) => {
+        )}
+        {team
+          .filter((u) => canManage || u.id !== currentUserId)
+          .map((u) => {
             const st = statsByOwner.get(u.id) ?? { total: 0, overdue: 0 };
             const active = selectedOwner === u.id;
             return (
@@ -464,35 +495,7 @@ export function TeamFollowUpMonitor({
               </button>
             );
           })}
-          {(statsByOwner.get("UNASSIGNED")?.total ?? 0) > 0 && (
-            <button
-              type="button"
-              onClick={() => setSelectedOwner("UNASSIGNED")}
-              className={cx(
-                "shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition",
-                selectedOwner === "UNASSIGNED"
-                  ? "border-amber bg-amber text-white"
-                  : "border-line bg-surface text-muted hover:text-ink",
-              )}
-            >
-              {isBn ? "কালেক্টেড পুল" : "Collected Pool"} ({statsByOwner.get("UNASSIGNED")?.total ?? 0})
-            </button>
-          )}
-        </div>
-      ) : (
-        <div className="flex gap-1.5 overflow-x-auto border-b border-line-soft bg-canvas/50 px-5 py-2.5">
-          <button
-            type="button"
-            onClick={() => setSelectedOwner(currentUserId)}
-            className={cx(
-              "shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition",
-              selectedOwner === currentUserId
-                ? "border-jade bg-jade text-white"
-                : "border-line bg-surface text-ink-2 hover:border-faint",
-            )}
-          >
-            {isBn ? "আমার লিডস" : "My Escalated Leads"} ({statsByOwner.get(currentUserId)?.total ?? 0})
-          </button>
+        {(statsByOwner.get("UNASSIGNED")?.total ?? 0) > 0 && (
           <button
             type="button"
             onClick={() => setSelectedOwner("UNASSIGNED")}
@@ -500,13 +503,13 @@ export function TeamFollowUpMonitor({
               "shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition",
               selectedOwner === "UNASSIGNED"
                 ? "border-amber bg-amber text-white"
-                : "border-line bg-surface text-ink-2 hover:border-faint",
+                : "border-line bg-surface text-muted hover:text-ink",
             )}
           >
-            {isBn ? "কালেক্টেড পুল (নিজের কাছে নিন)" : "Collected Pool (Claim Leads)"} ({statsByOwner.get("UNASSIGNED")?.total ?? 0})
+            {isBn ? "কালেক্টেড পুল" : "Collected Pool"} ({statsByOwner.get("UNASSIGNED")?.total ?? 0})
           </button>
-        </div>
-      )}
+        )}
+      </div>
 
       {filtered.length === 0 ? (
         <p className="px-5 py-8 text-center text-sm text-muted">
@@ -561,6 +564,7 @@ export function TeamFollowUpMonitor({
                       }
                       lang={lang}
                       compact
+                      disabled={!canManage && Boolean(l.ownerId && l.ownerId !== currentUserId)}
                     />
                   </td>
                   <td className="px-3 py-3">
@@ -632,24 +636,33 @@ export function TeamFollowUpMonitor({
                       {l.ownerId !== currentUserId && (canManage || (!l.ownerId && allowSelfEscalation)) && (
                         <ClaimLeadButton leadId={l.id} lang={lang} compact />
                       )}
-                      <QuickCallButton
-                        leadId={l.id}
-                        contactName={l.contactName}
-                        phone={l.contactPhone}
-                        initialNeed={l.need}
-                        initialCallStatus={l.callStatus}
-                        initialFollowUp={l.followUpInput}
-                        initialOwnerId={l.ownerId}
-                        team={team}
-                        canAssign={canManage}
-                        currentUserId={currentUserId}
-                        allowSelfEscalation={allowSelfEscalation}
-                        lang={lang}
-                        needs={needs}
-                        callStatuses={callStatuses}
-                        defaultFollowUpHour={defaultFollowUpHour}
-                        compact
-                      />
+                      {canManage || !l.ownerId || l.ownerId === currentUserId ? (
+                        <QuickCallButton
+                          leadId={l.id}
+                          contactName={l.contactName}
+                          phone={l.contactPhone}
+                          initialNeed={l.need}
+                          initialCallStatus={l.callStatus}
+                          initialFollowUp={l.followUpInput}
+                          initialOwnerId={l.ownerId}
+                          team={team}
+                          canAssign={canManage}
+                          currentUserId={currentUserId}
+                          allowSelfEscalation={allowSelfEscalation}
+                          lang={lang}
+                          needs={needs}
+                          callStatuses={callStatuses}
+                          defaultFollowUpHour={defaultFollowUpHour}
+                          compact
+                        />
+                      ) : (
+                        <Link
+                          href={`/leads/${l.id}`}
+                          className="inline-flex h-7 items-center rounded-[var(--radius-control)] border border-line bg-surface px-2.5 text-xs font-medium text-ink-2 hover:border-faint"
+                        >
+                          {isBn ? "দেখুন" : "View"}
+                        </Link>
+                      )}
                     </div>
                   </td>
                 </tr>

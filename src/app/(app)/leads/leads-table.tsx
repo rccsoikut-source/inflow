@@ -71,6 +71,7 @@ export function LeadsTable({
             const st = stageMap.get(l.stageId)!;
             const p = sourcePlatform[l.source];
             const isHigh = l.priority === "HIGH";
+            const canEdit = canManage || !l.ownerId || l.ownerId === currentUserId;
             const overdue = l.followUp && new Date(l.followUp) < new Date();
             return (
               <tr
@@ -102,6 +103,7 @@ export function LeadsTable({
                     onOptimisticChange={(next) => handlePriorityChange(l.id, next)}
                     lang={lang}
                     compact
+                    disabled={!canEdit}
                   />
                 </td>
                 <td className="max-w-[240px] px-3 py-3">
@@ -159,24 +161,33 @@ export function LeadsTable({
                     {l.ownerId !== currentUserId && (canManage || (!l.ownerId && allowSelfEscalation)) && (
                       <ClaimLeadButton leadId={l.id} lang={lang} compact />
                     )}
-                    <QuickCallButton
-                      leadId={l.id}
-                      contactName={l.contactName}
-                      phone={l.contactPhone}
-                      initialNeed={l.need}
-                      initialCallStatus={l.callStatus}
-                      initialFollowUp={l.followUpInput}
-                      initialOwnerId={l.ownerId}
-                      team={team}
-                      canAssign={canManage}
-                      currentUserId={currentUserId}
-                      allowSelfEscalation={allowSelfEscalation}
-                      lang={lang}
-                      needs={needs}
-                      callStatuses={callStatuses}
-                      defaultFollowUpHour={defaultFollowUpHour}
-                      compact
-                    />
+                    {canEdit ? (
+                      <QuickCallButton
+                        leadId={l.id}
+                        contactName={l.contactName}
+                        phone={l.contactPhone}
+                        initialNeed={l.need}
+                        initialCallStatus={l.callStatus}
+                        initialFollowUp={l.followUpInput}
+                        initialOwnerId={l.ownerId}
+                        team={team}
+                        canAssign={canManage}
+                        currentUserId={currentUserId}
+                        allowSelfEscalation={allowSelfEscalation}
+                        lang={lang}
+                        needs={needs}
+                        callStatuses={callStatuses}
+                        defaultFollowUpHour={defaultFollowUpHour}
+                        compact
+                      />
+                    ) : (
+                      <Link
+                        href={`/leads/${l.id}`}
+                        className="inline-flex h-7 items-center rounded-[var(--radius-control)] border border-line bg-surface px-2.5 text-xs font-medium text-ink-2 hover:border-faint"
+                      >
+                        {isBn ? "দেখুন" : "View"}
+                      </Link>
+                    )}
                   </div>
                 </td>
               </tr>
