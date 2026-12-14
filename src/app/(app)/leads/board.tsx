@@ -2,7 +2,7 @@
 
 import { DndContext, DragOverlay, PointerSensor, KeyboardSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import clsx from "clsx";
-import { CalendarClock, ChevronLeft, ChevronRight, Flame } from "lucide-react";
+import { CalendarClock, ChevronLeft, ChevronRight, Flame, MessageSquare } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Dialog } from "@/components/dialog";
@@ -34,6 +34,13 @@ export type BoardLead = {
   followUp: string | null; // ISO
   followUpInput: string;
   followUpLabel: string | null;
+  lastComment?: {
+    body: string;
+    fullText: string;
+    authorName: string | null;
+    authorInitials: string | null;
+    timeAgo: string;
+  } | null;
 };
 export type BoardStage = { id: string; name: string; color: string; kind: "OPEN" | "WON" | "LOST" };
 
@@ -371,6 +378,9 @@ function CardBody({
           {isHigh && <HighPriorityDot />}
           {lead.temperature === "HOT" && <Flame size={15} className="mt-0.5 shrink-0 text-coral" aria-label="Hot lead" />}
         </div>
+        {lead.contactPhone && lead.contactPhone !== lead.contactName && (
+          <p className="tabular mt-0.5 text-[11.5px] text-muted">{lead.contactPhone}</p>
+        )}
         <p className="mt-0.5 line-clamp-2 text-[13px] text-ink-2">{lead.title}</p>
         {(lead.callStatusLabel || lead.needLabel) && (
           <div className="mt-2 flex flex-wrap gap-1">
@@ -391,6 +401,49 @@ function CardBody({
           <span className="truncate">{sourceLabel[lead.source]}</span>
           <span className="tabular ml-auto font-semibold text-ink">{lead.value ? money(lead.value) : ""}</span>
         </div>
+
+        {/* Compact Last Comment Preview */}
+        {lead.lastComment ? (
+          <div
+            title={lead.lastComment.fullText}
+            className={clsx(
+              "mt-2.5 flex items-start gap-1.5 rounded-lg border px-2 py-1.5 text-xs text-slate-500",
+              isHigh ? "border-purple-200/70 bg-white/70" : "border-line-soft/80 bg-sunk/60",
+            )}
+          >
+            <MessageSquare size={12} className="mt-0.5 shrink-0 text-slate-400" />
+            <div className="min-w-0 flex-1">
+              <p className="line-clamp-2 break-words text-[11.5px] leading-snug text-slate-600">
+                {lead.lastComment.body}
+              </p>
+              {(lead.lastComment.authorInitials || lead.lastComment.timeAgo) && (
+                <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-400">
+                  {lead.lastComment.authorInitials && (
+                    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-ink/10 px-1 text-[9.5px] font-semibold text-ink-2">
+                      {lead.lastComment.authorInitials}
+                    </span>
+                  )}
+                  {lead.lastComment.authorName && (
+                    <span className="truncate">{lead.lastComment.authorName.split(" ")[0]}</span>
+                  )}
+                  {lead.lastComment.timeAgo && (
+                    <span className="tabular ml-auto shrink-0">{lead.lastComment.timeAgo}</span>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div
+            className={clsx(
+              "mt-2.5 flex items-center gap-1.5 rounded-lg border border-dashed px-2 py-1.5 text-[11px] text-slate-400",
+              isHigh ? "border-purple-200/60" : "border-line-soft/70",
+            )}
+          >
+            <MessageSquare size={11} className="shrink-0 opacity-75" />
+            <span>{lang === "bn" ? "এখনো কোনো মন্তব্য নেই" : "No comments yet"}</span>
+          </div>
+        )}
       </Link>
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-line-soft pt-2.5 text-xs">
           <PrioritySelect

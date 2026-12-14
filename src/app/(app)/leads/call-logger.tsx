@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useActionState, useEffect, useRef, useState } from "react";
 import { CalendarClock, Check, Phone, PhoneCall, UserCheck, UserPlus } from "lucide-react";
 import { Dialog } from "@/components/dialog";
@@ -58,6 +59,7 @@ export function CallLoggerForm({
   const [note, setNote] = useState("");
   const [showSaved, setShowSaved] = useState(false);
 
+  const router = useRouter();
   const [state, action, pending] = useActionState<FormState, FormData>(logLeadCall.bind(null, leadId), {});
   const lastSavedAtRef = useRef<number | undefined>(undefined);
 
@@ -66,13 +68,14 @@ export function CallLoggerForm({
       lastSavedAtRef.current = state.savedAt;
       setNote("");
       setShowSaved(true);
+      router.refresh();
       const t = setTimeout(() => {
         setShowSaved(false);
         onSaved?.();
       }, 1500);
       return () => clearTimeout(t);
     }
-  }, [state, onSaved]);
+  }, [state, onSaved, router]);
 
   const isBn = lang === "bn";
 

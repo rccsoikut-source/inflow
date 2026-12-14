@@ -1,14 +1,15 @@
-import { and, asc, count, eq, ilike, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import { LayoutGrid, List } from "lucide-react";
 import Link from "next/link";
+import { AutoRefresh } from "@/components/auto-refresh";
 import { Card, EmptyState, Input, PageHeader, Select, buttonClass, cx } from "@/components/ui";
 import { db } from "@/db";
-import { contacts, leads, pipelineStages, users, type LeadSource } from "@/db/schema";
+import { activities, contacts, leads, pipelineStages, users, type LeadSource } from "@/db/schema";
 import { hasRole, requireUser } from "@/lib/auth";
-import { money, sourceLabel } from "@/lib/format";
+import { initials, money, sourceLabel } from "@/lib/format";
 import { getLanguage } from "@/lib/i18n-server";
 import { leadScope } from "@/lib/scope";
-import { dayKey, formatDate, formatTime, toLocalInput } from "@/lib/time";
+import { dayKey, elapsed, formatDate, formatTime, toLocalInput } from "@/lib/time";
 import { getWorkspaceConfig } from "@/lib/workspace";
 import { resolveCallStatus, resolveNeedLabel } from "@/lib/workspace-types";
 import { Board, type BoardLead } from "./board";
@@ -69,6 +70,44 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
       .map((n) => ({ id: n, label: n })),
   ];
 
+  const leadIds = rows.map((r) => r.lead.id);
+  const commentRows = leadIds.length
+    ? await db
+        .select({
+          leadId: activities.leadId,
+          type: activities.type,
+          body: activities.body,
+          createdAt: activities.createdAt,
+          userName: users.name,
+        })
+        .from(activities)
+        .leftJoin(users, eq(users.id, activities.userId))
+        .where(
+          and(
+            inArray(activities.leadId, leadIds),
+            inArray(activities.type, ["NOTE", "CALL", "MEETING", "FOLLOW_UP", "CREATED"]),
+          ),
+        )
+        .orderBy(desc(activities.createdAt))
+    : [];
+
+  const lastCommentByLead = new Map<string, BoardLead["lastComment"]>();
+  for (const c of commentRows) {
+    if (lastCommentByLead.has(c.leadId)) continue;
+    const raw = c.body.trim();
+    if (!raw || (c.type === "CREATED" && raw === "Lead created")) continue;
+    // Show the human note portion before "[Status: ...]" if present, falling back to full text
+    const noteBeforeMeta = raw.split(/\n\n\[Status:/)[0]?.trim() || raw;
+    const snippet = noteBeforeMeta.replace(/\s+/g, " ");
+    lastCommentByLead.set(c.leadId, {
+      body: snippet,
+      fullText: raw,
+      authorName: c.userName ?? null,
+      authorInitials: c.userName ? initials(c.userName) : null,
+      timeAgo: `${elapsed(c.createdAt)} ago`,
+    });
+  }
+
   const today = dayKey(new Date());
   const boardLeads: BoardLead[] = rows.map(({ lead, contact, owner }) => {
     const statusOpt = resolveCallStatus(lead.callStatus, ws.callStatuses);
@@ -96,6 +135,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
           ? `Today ${formatTime(lead.nextFollowUpAt)}`
           : formatDate(lead.nextFollowUpAt, { day: "numeric", month: "short" })
         : null,
+      lastComment: lastCommentByLead.get(lead.id) ?? null,
     };
   });
   const stageMap = new Map(stages.map((s) => [s.id, s]));
@@ -107,6 +147,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
 
   return (
     <div className={view === "board" ? "px-5 pt-5 pb-2 sm:px-8" : "px-5 py-8 sm:px-8"}>
+      <AutoRefresh ms={8000} />
       <PageHeader
         title={isBn ? "লিডস ও কালেকশন পুল" : "Leads & Collection Pool"}
         description={`${rows.length} ${rows.length === 1 ? "lead" : "leads"} · ${money(openValue)} open in the pipeline`}

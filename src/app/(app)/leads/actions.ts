@@ -314,8 +314,10 @@ export async function addActivity(leadId: string, _: FormState, form: FormData):
   await log(leadId, user.id, type, body);
   if (type !== "NOTE") await db.update(leads).set({ lastContactAt: new Date() }).where(eq(leads.id, leadId));
   revalidatePath(`/leads/${leadId}`);
+  revalidatePath("/leads");
+  revalidatePath("/calendar");
   revalidatePath("/");
-  return { ok: true };
+  return { ok: true, savedAt: Date.now() };
 }
 
 export async function updateContact(contactId: string, leadId: string, _: FormState, form: FormData): Promise<FormState> {
@@ -336,8 +338,10 @@ export async function updateContact(contactId: string, leadId: string, _: FormSt
     .set({ name: d.name, phone: d.phone || null, email: d.email || null, company: d.company || null, updatedAt: new Date() })
     .where(eq(contacts.id, contactId));
   revalidatePath(`/leads/${leadId}`);
+  revalidatePath("/leads");
+  revalidatePath("/calendar");
   revalidatePath("/");
-  return { ok: true };
+  return { ok: true, savedAt: Date.now() };
 }
 
 export async function deleteLead(leadId: string) {

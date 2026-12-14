@@ -2,6 +2,7 @@
 
 import clsx from "clsx";
 import { Check, MessageSquareText, Phone, Users } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useActionState, useEffect, useRef, useState, useTransition } from "react";
 import { Button, Field, Input, Select, Textarea } from "@/components/ui";
 import { addActivity, moveLead, updateContact, updateLead, type FormState } from "../actions";
@@ -138,10 +139,18 @@ const kinds = [
 ] as const;
 
 export function ActivityComposer({ leadId }: { leadId: string }) {
+  const router = useRouter();
   const [kind, setKind] = useState<(typeof kinds)[number]["v"]>("NOTE");
   const [state, action, pending] = useActionState<FormState, FormData>(addActivity.bind(null, leadId), {});
   const ref = useRef<HTMLFormElement>(null);
-  useEffect(() => { if (state.ok) ref.current?.reset(); }, [state]);
+  const lastSavedAt = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (state.ok && state.savedAt !== lastSavedAt.current) {
+      lastSavedAt.current = state.savedAt;
+      ref.current?.reset();
+      router.refresh();
+    }
+  }, [state, router]);
   return (
     <form ref={ref} action={action} className="rounded-[12px] border border-line bg-surface focus-within:border-jade focus-within:ring-3 focus-within:ring-jade/15">
       <input type="hidden" name="type" value={kind} />
