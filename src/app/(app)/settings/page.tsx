@@ -53,6 +53,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           <Link
             key={tabItem.id}
             href={`/settings?tab=${tabItem.id}`}
+            prefetch={false}
             aria-current={tab === tabItem.id ? "page" : undefined}
             className={cx(
               "-mb-px shrink-0 border-b-2 px-3 pb-2.5 text-sm font-medium",

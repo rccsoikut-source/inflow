@@ -1,7 +1,6 @@
-import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { LayoutGrid, List } from "lucide-react";
 import Link from "next/link";
-import { AutoRefresh } from "@/components/auto-refresh";
 import { Card, EmptyState, Input, PageHeader, Select, buttonClass, cx } from "@/components/ui";
 import { db } from "@/db";
 import { activities, contacts, leads, pipelineStages, users, type LeadSource } from "@/db/schema";
@@ -44,7 +43,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
     filters.push(or(ilike(leads.title, q), ilike(contacts.name, q), ilike(contacts.phone, q), ilike(contacts.email, q)));
   }
 
-  const [stages, rows, team, [poolCount], distinctNeedRows] = await Promise.all([
+  const [stages, rows, team, [poolCount]] = await Promise.all([
     db.select().from(pipelineStages).orderBy(asc(pipelineStages.position)),
     db
       .select({ lead: leads, contact: contacts, owner: { id: users.id, name: users.name } })
@@ -58,24 +57,23 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
       ),
     db.select({ id: users.id, name: users.name }).from(users).where(eq(users.active, true)).orderBy(asc(users.name)),
     db.select({ n: count() }).from(leads).where(and(isNull(leads.closedAt), isNull(leads.ownerId))),
-    db.selectDistinct({ need: leads.need }).from(leads).where(and(leadScope(user), isNotNull(leads.need))),
   ]);
 
   const knownNeedIds = new Set(ws.needs.map((n) => n.id));
+  const extraNeedIds = Array.from(
+    new Set(rows.map((r) => r.lead.need).filter((n): n is string => Boolean(n && !knownNeedIds.has(n)))),
+  );
   const exportCategories = [
     ...ws.needs.map((n) => ({ id: n.id, label: isBn ? n.labelBn : n.labelEn })),
-    ...distinctNeedRows
-      .map((r) => r.need)
-      .filter((n): n is string => Boolean(n && !knownNeedIds.has(n)))
-      .map((n) => ({ id: n, label: n })),
+    ...extraNeedIds.map((n) => ({ id: n, label: n })),
   ];
 
-  const leadIds = rows.map((r) => r.lead.id);
+  // Fetch only the single newest comment per lead, and only for the board view
+  const leadIds = view === "board" ? rows.map((r) => r.lead.id) : [];
   const commentRows = leadIds.length
     ? await db
-        .select({
+        .selectDistinctOn([activities.leadId], {
           leadId: activities.leadId,
-          type: activities.type,
           body: activities.body,
           createdAt: activities.createdAt,
           userName: users.name,
@@ -86,16 +84,17 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
           and(
             inArray(activities.leadId, leadIds),
             inArray(activities.type, ["NOTE", "CALL", "MEETING", "FOLLOW_UP", "CREATED"]),
+            ne(activities.body, "Lead created"),
+            ne(activities.body, ""),
           ),
         )
-        .orderBy(desc(activities.createdAt))
+        .orderBy(activities.leadId, desc(activities.createdAt))
     : [];
 
   const lastCommentByLead = new Map<string, BoardLead["lastComment"]>();
   for (const c of commentRows) {
-    if (lastCommentByLead.has(c.leadId)) continue;
     const raw = c.body.trim();
-    if (!raw || (c.type === "CREATED" && raw === "Lead created")) continue;
+    if (!raw) continue;
     // Show the human note portion before "[Status: ...]" if present, falling back to full text
     const noteBeforeMeta = raw.split(/\n\n\[Status:/)[0]?.trim() || raw;
     const snippet = noteBeforeMeta.replace(/\s+/g, " ");
@@ -147,7 +146,6 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
 
   return (
     <div className={view === "board" ? "px-5 pt-5 pb-2 sm:px-8" : "px-5 py-8 sm:px-8"}>
-      <AutoRefresh ms={8000} />
       <PageHeader
         title={isBn ? "লিডস ও কালেকশন পুল" : "Leads & Collection Pool"}
         description={`${rows.length} ${rows.length === 1 ? "lead" : "leads"} · ${money(openValue)} open in the pipeline`}
@@ -187,6 +185,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
       <div className={view === "board" ? "mb-3 flex flex-wrap gap-2" : "mb-4 flex flex-wrap gap-2"}>
         <Link
           href={qs({ owner: undefined })}
+          prefetch={false}
           className={cx(
             "inline-flex h-8 items-center rounded-full border px-3.5 text-xs font-medium transition",
             !sp.owner ? "border-ink bg-ink text-white" : "border-line bg-surface text-ink-2 hover:border-faint",
@@ -196,6 +195,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
         </Link>
         <Link
           href={qs({ owner: "none" })}
+          prefetch={false}
           className={cx(
             "inline-flex h-8 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition",
             sp.owner === "none" ? "border-amber bg-amber text-white" : "border-line bg-surface text-ink-2 hover:border-faint",
@@ -210,6 +210,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
         </Link>
         <Link
           href={qs({ owner: "me" })}
+          prefetch={false}
           className={cx(
             "inline-flex h-8 items-center rounded-full border px-3.5 text-xs font-medium transition",
             sp.owner === "me" ? "border-jade bg-jade text-white" : "border-line bg-surface text-ink-2 hover:border-faint",
@@ -248,11 +249,11 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
         </Select>
         <button className={buttonClass("secondary")}>{isBn ? "ফিল্টার" : "Filter"}</button>
         {(sp.q || sp.owner || sp.source || sp.callStatus || sp.need) && (
-          <Link href={`/leads?view=${view}`} className="text-sm text-muted hover:text-ink">{isBn ? "রিসেট" : "Clear"}</Link>
+          <Link href={`/leads?view=${view}`} prefetch={false} className="text-sm text-muted hover:text-ink">{isBn ? "রিসেট" : "Clear"}</Link>
         )}
         <div className="ml-auto flex rounded-[var(--radius-control)] border border-line bg-surface p-0.5" role="group" aria-label="View">
           {(["board", "list"] as const).map((v) => (
-            <Link key={v} href={qs({ view: v })} aria-current={view === v ? "true" : undefined}
+            <Link key={v} href={qs({ view: v })} prefetch={false} aria-current={view === v ? "true" : undefined}
               className={cx("inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-[13px] font-medium capitalize", view === v ? "bg-ink text-white" : "text-muted hover:text-ink")}>
               {v === "board" ? <LayoutGrid size={14} /> : <List size={14} />} {v}
             </Link>

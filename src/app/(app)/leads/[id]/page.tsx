@@ -50,7 +50,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
 
   return (
     <div className="mx-auto max-w-[1180px] px-5 py-8 sm:px-8">
-      <Link href="/leads" className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-ink"><ArrowLeft size={15} /> Leads</Link>
+      <Link href="/leads" prefetch={false} className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-ink"><ArrowLeft size={15} /> Leads</Link>
 
       <header className="mt-4 flex flex-wrap items-center gap-4 pb-6">
         <Avatar name={lead.contact.name} src={lead.contact.avatarUrl} size={56} />

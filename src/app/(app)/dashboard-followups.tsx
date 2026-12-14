@@ -154,7 +154,7 @@ export function DashboardFollowUpCalendar({
           >
             {isBn ? "আজ" : "Today"}
           </button>
-          <Link href="/calendar" className="ml-2 text-xs font-medium text-jade hover:underline">
+          <Link href="/calendar" prefetch={false} className="ml-2 text-xs font-medium text-jade hover:underline">
             {isBn ? "পূর্ণ ক্যালেন্ডার" : "Full view"}
           </Link>
         </div>
@@ -264,7 +264,7 @@ export function DashboardFollowUpCalendar({
                 <li key={l.id} className="flex flex-wrap items-center gap-3 px-4 py-3 hover:bg-sunk/60">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Link href={`/leads/${l.id}`} className="font-semibold text-ink hover:underline">
+                      <Link href={`/leads/${l.id}`} prefetch={false} className="font-semibold text-ink hover:underline">
                         {l.contactName}
                       </Link>
                       {l.callStatusLabel && (
@@ -334,6 +334,7 @@ export function DashboardFollowUpCalendar({
                       ) : (
                         <Link
                           href={`/leads/${l.id}`}
+                          prefetch={false}
                           className="inline-flex h-7 items-center rounded-[var(--radius-control)] border border-line bg-surface px-2 text-xs font-medium text-ink-2 hover:border-faint"
                         >
                           {isBn ? "দেখুন" : "View"}
@@ -429,7 +430,7 @@ export function TeamFollowUpMonitor({
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
           <ExportFollowUpsButton ownerId={selectedOwner} lang={lang} compact />
-          <Link href="/leads?view=list" className="text-xs font-medium text-jade hover:underline">
+          <Link href="/leads?view=list" prefetch={false} className="text-xs font-medium text-jade hover:underline">
             {isBn ? "সব লিডস দেখুন" : "Open leads list"}
           </Link>
         </div>
@@ -543,7 +544,7 @@ export function TeamFollowUpMonitor({
                 >
                   <td className="px-5 py-3">
                     <div className="flex items-center gap-2">
-                      <Link href={`/leads/${l.id}`} className="font-semibold text-ink hover:underline">
+                      <Link href={`/leads/${l.id}`} prefetch={false} className="font-semibold text-ink hover:underline">
                         {l.contactName}
                       </Link>
                       {l.priority === "HIGH" && <HighPriorityDot />}
@@ -590,7 +591,7 @@ export function TeamFollowUpMonitor({
                       <div>
                         <p className="line-clamp-2 text-xs text-ink-2">{l.latestNote}</p>
                         {l.notesCount > 1 && (
-                          <Link href={`/leads/${l.id}`} className="text-[10.5px] font-medium text-jade hover:underline">
+                          <Link href={`/leads/${l.id}`} prefetch={false} className="text-[10.5px] font-medium text-jade hover:underline">
                             +{l.notesCount - 1} {isBn ? "টি আগের নোট" : "more notes"}
                           </Link>
                         )}
@@ -658,6 +659,7 @@ export function TeamFollowUpMonitor({
                       ) : (
                         <Link
                           href={`/leads/${l.id}`}
+                          prefetch={false}
                           className="inline-flex h-7 items-center rounded-[var(--radius-control)] border border-line bg-surface px-2.5 text-xs font-medium text-ink-2 hover:border-faint"
                         >
                           {isBn ? "দেখুন" : "View"}

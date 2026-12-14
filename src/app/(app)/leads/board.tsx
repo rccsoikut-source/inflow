@@ -372,7 +372,7 @@ function CardBody({
         lifted ? "rotate-[1.5deg] shadow-[var(--shadow-lift)] ring-1 ring-line" : "",
       )}
     >
-      <Link href={`/leads/${lead.id}`} draggable={false} className="block">
+      <Link href={`/leads/${lead.id}`} prefetch={false} draggable={false} className="block">
         <div className="flex items-start gap-2">
           <p className="line-clamp-2 flex-1 text-[13.5px] font-semibold leading-snug text-ink">{lead.contactName}</p>
           {isHigh && <HighPriorityDot />}

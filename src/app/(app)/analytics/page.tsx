@@ -80,7 +80,7 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: Pr
         actions={
           <div className="flex rounded-[var(--radius-control)] border border-line bg-surface p-0.5" role="group" aria-label="Date range">
             {ranges.map((r) => (
-              <Link key={r} href={`/analytics?range=${r}`} aria-current={r === range ? "true" : undefined}
+              <Link key={r} href={`/analytics?range=${r}`} prefetch={false} aria-current={r === range ? "true" : undefined}
                 className={cx("inline-flex h-7 items-center rounded-[7px] px-3 text-[13px] font-medium", r === range ? "bg-ink text-white" : "text-muted hover:text-ink")}>
                 {r} days
               </Link>

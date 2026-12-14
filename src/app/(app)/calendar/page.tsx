@@ -97,7 +97,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
             : "All scheduled customer follow-up calls across your pipeline."
         }
         actions={
-          <Link href="/leads" className={buttonClass("primary")}>
+          <Link href="/leads" prefetch={false} className={buttonClass("primary")}>
             {isBn ? "লিডস তালিকায় যান" : "Open Leads"}
           </Link>
         }
@@ -107,9 +107,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         <div>
           <div className="mb-3 flex items-center gap-2">
             <h2 className="mr-auto text-xl font-semibold">{monthName}</h2>
-            <Link href={`/calendar?month=${prevMonth}`} className={buttonClass("secondary", "sm")} aria-label="Previous month"><ChevronLeft size={16} /></Link>
-            <Link href={`/calendar?month=${today.slice(0, 7)}`} className={buttonClass("secondary", "sm")}>{isBn ? "আজ" : "Today"}</Link>
-            <Link href={`/calendar?month=${nextMonth}`} className={buttonClass("secondary", "sm")} aria-label="Next month"><ChevronRight size={16} /></Link>
+            <Link href={`/calendar?month=${prevMonth}`} prefetch={false} className={buttonClass("secondary", "sm")} aria-label="Previous month"><ChevronLeft size={16} /></Link>
+            <Link href={`/calendar?month=${today.slice(0, 7)}`} prefetch={false} className={buttonClass("secondary", "sm")}>{isBn ? "আজ" : "Today"}</Link>
+            <Link href={`/calendar?month=${nextMonth}`} prefetch={false} className={buttonClass("secondary", "sm")} aria-label="Next month"><ChevronRight size={16} /></Link>
           </div>
 
           {/* Month grid (tablet and up) */}
@@ -137,6 +137,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                           <li key={l.id}>
                             <Link
                               href={`/leads/${l.id}`}
+                              prefetch={false}
                               title={`${l.contact.name} · ${l.need ? resolveNeedLabel(l.need, lang, ws.needs) : l.title}${l.owner ? ` (${l.owner.name})` : ""}`}
                               className={cx(
                                 "block rounded-[6px] px-1.5 py-1 text-[11.5px] leading-tight hover:brightness-[.97] border-l-[3px]",
@@ -173,7 +174,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                   <ul className="space-y-1.5">
                     {dayF.map((l) => (
                       <li key={l.id}>
-                        <Link href={`/leads/${l.id}`} className="flex items-center gap-3 rounded-[10px] border-l-[3px] border-amber bg-amber-wash/80 px-3 py-2.5 text-sm text-[#6c4800] ring-1 ring-amber/30">
+                        <Link href={`/leads/${l.id}`} prefetch={false} className="flex items-center gap-3 rounded-[10px] border-l-[3px] border-amber bg-amber-wash/80 px-3 py-2.5 text-sm text-[#6c4800] ring-1 ring-amber/30">
                           <PhoneCall size={14} className="shrink-0" />
                           <span className="tabular w-16 shrink-0 font-semibold">{formatTime(l.nextFollowUpAt!)}</span>
                           <span className="min-w-0 flex-1 truncate font-medium">{l.contact.name} · {l.need ? resolveNeedLabel(l.need, lang, ws.needs) : l.title}</span>
@@ -203,7 +204,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
               <ul className="space-y-2">
                 {overdueFollowUps.map((l) => (
                   <li key={l.id}>
-                    <Link href={`/leads/${l.id}`} className="block rounded-[10px] border border-coral/30 bg-surface p-2.5 hover:border-coral">
+                    <Link href={`/leads/${l.id}`} prefetch={false} className="block rounded-[10px] border border-coral/30 bg-surface p-2.5 hover:border-coral">
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="font-semibold text-coral flex items-center gap-1">
                           <PhoneCall size={11} />
@@ -230,7 +231,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
               <ul className="space-y-2">
                 {upcomingFollowUps.map((l) => (
                   <li key={l.id}>
-                    <Link href={`/leads/${l.id}`} className="block rounded-[12px] border border-line-soft bg-surface p-3 hover:border-jade/50">
+                    <Link href={`/leads/${l.id}`} prefetch={false} className="block rounded-[12px] border border-line-soft bg-surface p-3 hover:border-jade/50">
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="font-semibold text-amber flex items-center gap-1">
                           <PhoneCall size={11} />

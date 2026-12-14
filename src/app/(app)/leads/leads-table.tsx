@@ -85,7 +85,7 @@ export function LeadsTable({
               >
                 <td className="px-5 py-3">
                   <div className="flex items-center gap-2">
-                    <Link href={`/leads/${l.id}`} className="font-semibold text-ink hover:underline">
+                    <Link href={`/leads/${l.id}`} prefetch={false} className="font-semibold text-ink hover:underline">
                       {l.contactName}
                     </Link>
                     {isHigh && <HighPriorityDot label={isBn ? "হাই প্রায়োরিটি" : "High priority"} />}
@@ -183,6 +183,7 @@ export function LeadsTable({
                     ) : (
                       <Link
                         href={`/leads/${l.id}`}
+                        prefetch={false}
                         className="inline-flex h-7 items-center rounded-[var(--radius-control)] border border-line bg-surface px-2.5 text-xs font-medium text-ink-2 hover:border-faint"
                       >
                         {isBn ? "দেখুন" : "View"}
