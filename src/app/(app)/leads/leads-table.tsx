@@ -38,13 +38,33 @@ export function LeadsTable({
 }) {
   const isBn = lang === "bn";
   const [items, setItems] = useState(initial);
+  const [liveQuery, setLiveQuery] = useState("");
 
   useEffect(() => {
     setItems(initial);
   }, [initial]);
 
+  useEffect(() => {
+    const onSearch = (e: Event) => {
+      setLiveQuery(((e as CustomEvent<string>).detail ?? "").trim().toLowerCase());
+    };
+    window.addEventListener("inflow:lead-search", onSearch);
+    return () => window.removeEventListener("inflow:lead-search", onSearch);
+  }, []);
+
   const stageMap = useMemo(() => new Map(stages.map((s) => [s.id, s])), [stages]);
-  const sorted = useMemo(() => sortByPriority(items), [items]);
+  const sorted = useMemo(() => {
+    const filtered = liveQuery
+      ? items.filter(
+          (l) =>
+            l.contactName.toLowerCase().includes(liveQuery) ||
+            (l.contactPhone ?? "").toLowerCase().includes(liveQuery) ||
+            (l.contactEmail ?? "").toLowerCase().includes(liveQuery) ||
+            l.title.toLowerCase().includes(liveQuery),
+        )
+      : items;
+    return sortByPriority(filtered);
+  }, [items, liveQuery]);
 
   const handlePriorityChange = (leadId: string, priority: Priority) => {
     setItems((prev) => prev.map((l) => (l.id === leadId ? { ...l, priority } : l)));

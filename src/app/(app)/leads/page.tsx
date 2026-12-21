@@ -1,7 +1,7 @@
 import { and, asc, count, desc, eq, ilike, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { LayoutGrid, List } from "lucide-react";
 import Link from "next/link";
-import { Card, EmptyState, Input, PageHeader, Select, buttonClass, cx } from "@/components/ui";
+import { Card, EmptyState, PageHeader, Select, buttonClass, cx } from "@/components/ui";
 import { db } from "@/db";
 import { activities, contacts, leads, pipelineStages, users, type LeadSource } from "@/db/schema";
 import { hasRole, requireUser } from "@/lib/auth";
@@ -17,6 +17,7 @@ import { ExportLeadsButton } from "./export-leads-button";
 import { ExportFollowUpsButton } from "./export-report-button";
 import { LeadsTable } from "./leads-table";
 import { NewLeadButton } from "./new-lead";
+import { LeadsSearchInput } from "./search-input";
 
 export const metadata = { title: "Leads" };
 export const dynamic = "force-dynamic";
@@ -120,6 +121,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
       priority: lead.priority,
       contactName: contact.name,
       contactPhone: contact.phone,
+      contactEmail: contact.email,
       ownerId: lead.ownerId,
       ownerName: owner?.name ?? null,
       need: lead.need,
@@ -222,7 +224,12 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
 
       <form className={view === "board" ? "mb-3 flex flex-wrap items-center gap-2" : "mb-5 flex flex-wrap items-center gap-2"} role="search">
         <input type="hidden" name="view" value={view} />
-        <Input name="q" defaultValue={sp.q} placeholder={isBn ? "নাম, ফোন, ইমেইল খুঁজুন…" : "Search name, phone, email or deal"} className="w-60 max-w-full" />
+        <LeadsSearchInput
+          initialQuery={sp.q ?? ""}
+          placeholder={isBn ? "নাম, ফোন, ইমেইল খুঁজুন…" : "Search name, phone, email or deal"}
+          clearLabel={isBn ? "সার্চ মুছুন" : "Clear search"}
+          className="w-64 max-w-full"
+        />
         <Select name="owner" defaultValue={sp.owner ?? ""} className="w-40">
           <option value="">{isBn ? "সবাই (Everyone)" : "Everyone"}</option>
           <option value="me">{isBn ? "আমার লিডস" : "My leads"}</option>
@@ -263,7 +270,6 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
 
       {view === "board" ? (
         <Board
-          key={JSON.stringify(sp)}
           stages={stages}
           initial={boardLeads}
           team={team}

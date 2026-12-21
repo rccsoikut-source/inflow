@@ -24,6 +24,7 @@ export type BoardLead = {
   priority: Priority;
   contactName: string;
   contactPhone: string | null;
+  contactEmail?: string | null;
   ownerId: string | null;
   ownerName: string | null;
   need: string | null;
@@ -64,9 +65,17 @@ export function Board({
   defaultFollowUpHour?: number;
 }) {
   const [leads, setLeads] = useState(initial);
+  const [liveQuery, setLiveQuery] = useState("");
   useEffect(() => {
     setLeads(initial);
   }, [initial]);
+  useEffect(() => {
+    const onSearch = (e: Event) => {
+      setLiveQuery(((e as CustomEvent<string>).detail ?? "").trim().toLowerCase());
+    };
+    window.addEventListener("inflow:lead-search", onSearch);
+    return () => window.removeEventListener("inflow:lead-search", onSearch);
+  }, []);
   const [dragging, setDragging] = useState<BoardLead | null>(null);
   const [pendingLost, setPendingLost] = useState<{ leadId: string; stageId: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -127,12 +136,23 @@ export function Board({
   const byStage = useMemo(() => {
     const m = new Map<string, BoardLead[]>();
     for (const s of stages) m.set(s.id, []);
-    for (const l of leads) m.get(l.stageId)?.push(l);
+    for (const l of leads) {
+      if (
+        liveQuery &&
+        !l.contactName.toLowerCase().includes(liveQuery) &&
+        !(l.contactPhone ?? "").toLowerCase().includes(liveQuery) &&
+        !(l.contactEmail ?? "").toLowerCase().includes(liveQuery) &&
+        !l.title.toLowerCase().includes(liveQuery)
+      ) {
+        continue;
+      }
+      m.get(l.stageId)?.push(l);
+    }
     for (const list of m.values()) {
       list.sort((a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority]);
     }
     return m;
-  }, [leads, stages]);
+  }, [leads, stages, liveQuery]);
 
   function handlePriorityChange(leadId: string, priority: Priority) {
     setLeads((ls) => ls.map((l) => (l.id === leadId ? { ...l, priority } : l)));
