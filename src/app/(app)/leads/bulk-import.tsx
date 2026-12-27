@@ -2,11 +2,13 @@
 
 import { useMemo, useRef, useState, useTransition } from "react";
 import { Check, Download, FileSpreadsheet, Loader2, Upload, XCircle } from "lucide-react";
+import Link from "next/link";
 import * as XLSX from "xlsx";
 import { Dialog } from "@/components/dialog";
 import { Button, Field, Select, Textarea, cx } from "@/components/ui";
 import type { LeadSource } from "@/db/schema";
 import type { Language } from "@/lib/i18n";
+import { formatBdLocalPhone, isValidBdPhone, normalizePhone } from "@/lib/phone";
 import {
   DEFAULT_LEAD_SOURCES,
   DEFAULT_NEEDS,
@@ -75,7 +77,9 @@ export function BulkImportButton({
   const [pending, start] = useTransition();
   const [result, setResult] = useState<{
     importedCount: number;
+    duplicateCount: number;
     skippedCount: number;
+    duplicates: { row: number; phone: string; leadId: string; assignee: string; stage: string }[];
     errors: string[];
   } | null>(null);
 
@@ -88,11 +92,13 @@ export function BulkImportButton({
     need?: string;
     note?: string;
   }): ParsedLeadRow => {
-    const clean = raw.phone.replace(/[\s-]/g, "");
-    const valid = require11DigitPhone ? /^\d{11}$/.test(clean) : clean.length >= 6;
-    const digitsCount = clean.replace(/\D/g, "").length;
+    const normalized = normalizePhone(raw.phone);
+    const valid = require11DigitPhone
+      ? isValidBdPhone(raw.phone)
+      : Boolean(normalized && normalized.length >= 6);
+    const digitsCount = raw.phone.replace(/\D/g, "").length;
     return {
-      phone: clean,
+      phone: formatBdLocalPhone(raw.phone) || raw.phone.replace(/[\s-]/g, ""),
       name: (raw.name ?? "").trim(),
       source: (raw.source ?? "").trim(),
       need: (raw.need ?? "").trim(),
@@ -101,7 +107,7 @@ export function BulkImportButton({
       reason: valid
         ? undefined
         : require11DigitPhone
-        ? `${digitsCount} digits (11 required)`
+        ? `${digitsCount} digits (11-digit BD required)`
         : "Invalid phone",
     };
   };
@@ -155,8 +161,8 @@ export function BulkImportButton({
         if (parts.length === 1) {
           return validateRow({ phone: parts[0]! });
         }
-        const firstDigits = parts[0]!.replace(/[\s-]/g, "");
-        const secondDigits = (parts[1] ?? "").replace(/[\s-]/g, "");
+        const firstDigits = parts[0]!.replace(/\D/g, "");
+        const secondDigits = (parts[1] ?? "").replace(/\D/g, "");
         if (/^\d{6,15}$/.test(firstDigits)) {
           return validateRow({
             phone: parts[0]!,
@@ -229,7 +235,9 @@ export function BulkImportButton({
       });
       setResult({
         importedCount: res.importedCount,
+        duplicateCount: res.duplicateCount ?? 0,
         skippedCount: res.skippedCount,
+        duplicates: res.duplicates ?? [],
         errors: res.errors,
       });
       if (res.importedCount > 0) {
@@ -476,13 +484,32 @@ export function BulkImportButton({
 
           {/* Result Banner */}
           {result && (
-            <div className="rounded-[10px] border border-jade/30 bg-jade-wash p-3 text-xs text-jade-deep space-y-1">
+            <div className="rounded-[10px] border border-jade/30 bg-jade-wash p-3 text-xs text-jade-deep space-y-2">
               <p className="font-semibold flex items-center gap-1.5">
                 <Check size={14} />
                 {isBn
-                  ? `সফলভাবে ${result.importedCount} টি লিড ইমপোর্ট করা হয়েছে!${result.skippedCount > 0 ? ` (${result.skippedCount} টি ভুল নাম্বার বাদ দেওয়া হয়েছে)` : ""}`
-                  : `Imported ${result.importedCount} leads!${result.skippedCount > 0 ? ` (${result.skippedCount} invalid rows skipped)` : ""}`}
+                  ? `সফলভাবে ${result.importedCount} টি নতুন লিড ইমপোর্ট করা হয়েছে!${result.duplicateCount > 0 ? ` (${result.duplicateCount} টি ডুপ্লিকেট লিডে নোট যুক্ত হয়েছে)` : ""}${result.skippedCount > 0 ? ` (${result.skippedCount} টি ভুল নাম্বার বাদ)` : ""}`
+                  : `Imported ${result.importedCount} new leads!${result.duplicateCount > 0 ? ` (${result.duplicateCount} existing duplicates updated with re-inquiry note)` : ""}${result.skippedCount > 0 ? ` (${result.skippedCount} invalid rows skipped)` : ""}`}
               </p>
+              {result.duplicates.length > 0 && (
+                <ul className="space-y-1 text-[11px] text-amber-900">
+                  {result.duplicates.map((d) => (
+                    <li key={`${d.row}-${d.leadId}`} className="flex flex-wrap items-center justify-between gap-2 rounded bg-amber-wash/80 px-2 py-1">
+                      <span>
+                        Row {d.row} ({d.phone}): Lead already exists under {d.assignee} in {d.stage}
+                      </span>
+                      <Link
+                        href={`/leads/${d.leadId}`}
+                        prefetch={false}
+                        onClick={() => setOpen(false)}
+                        className="font-semibold text-jade-deep underline hover:text-ink"
+                      >
+                        {isBn ? "লিড দেখুন →" : "Open Lead →"}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
               {result.errors.length > 0 && (
                 <ul className="list-disc pl-4 text-[11px] text-[#8c270b]">
                   {result.errors.map((err, i) => (

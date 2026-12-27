@@ -138,13 +138,18 @@ export const contacts = pgTable(
     name: text("name").notNull(),
     email: text("email"),
     phone: text("phone"),
+    normalizedPhone: text("normalized_phone"),
     company: text("company"),
     avatarUrl: text("avatar_url"),
     tags: text("tags").array().notNull().default([]),
     createdAt: createdAt(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
-  (t) => [index("contacts_phone_idx").on(t.phone), index("contacts_email_idx").on(t.email)],
+  (t) => [
+    index("contacts_phone_idx").on(t.phone),
+    index("contacts_normalized_phone_idx").on(t.normalizedPhone),
+    index("contacts_email_idx").on(t.email),
+  ],
 );
 
 /** One person can reach you on several channels (PSID, IGSID, wa_id). */
@@ -205,6 +210,8 @@ export const leads = pgTable(
     need: text("need"),
     /** Call / interest outcome status (e.g. INTERESTED, THINKING, CALLBACK, CONFIRMED, NOT_INTERESTED, NO_ANSWER) */
     callStatus: text("call_status"),
+    /** Canonical digits phone (`8801XXXXXXXXX`) enforced unique across leads */
+    normalizedPhone: text("normalized_phone"),
     createdAt: createdAt(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
@@ -213,6 +220,7 @@ export const leads = pgTable(
     index("leads_owner_idx").on(t.ownerId),
     index("leads_followup_idx").on(t.nextFollowUpAt),
     index("leads_priority_idx").on(t.priority),
+    uniqueIndex("leads_normalized_phone_uq").on(t.normalizedPhone),
   ],
 );
 

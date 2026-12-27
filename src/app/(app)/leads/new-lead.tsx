@@ -1,10 +1,12 @@
 "use client";
 
 import { Check, Loader2, Plus } from "lucide-react";
+import Link from "next/link";
 import { useActionState, useEffect, useRef, useState } from "react";
 import { Dialog } from "@/components/dialog";
 import { Button, Field, Input, Select, Textarea, cx } from "@/components/ui";
 import type { Language } from "@/lib/i18n";
+import { isValidBdPhone, normalizePhone } from "@/lib/phone";
 import {
   DEFAULT_LEAD_SOURCES,
   DEFAULT_NEEDS,
@@ -50,8 +52,12 @@ export function NewLeadButton({
   const lastSavedAt = useRef<number | undefined>(undefined);
   const phoneRef = useRef<HTMLInputElement>(null);
 
-  const digits = phoneInput.replace(/[\s-]/g, "");
-  const isValid11Digits = require11DigitPhone ? /^\d{11}$/.test(digits) : digits.length >= 6;
+  const rawDigits = phoneInput.replace(/\D/g, "");
+  const normalizedPhone = normalizePhone(phoneInput);
+  const localDigitCount = normalizedPhone && /^8801\d{9}$/.test(normalizedPhone) ? 11 : rawDigits.length;
+  const isValid11Digits = require11DigitPhone
+    ? isValidBdPhone(phoneInput)
+    : Boolean(normalizedPhone && normalizedPhone.length >= 6);
 
   useEffect(() => {
     if (state.ok && state.savedAt && state.savedAt !== lastSavedAt.current) {
@@ -77,8 +83,8 @@ export function NewLeadButton({
       setClientError(
         require11DigitPhone
           ? isBn
-            ? `ফোন নাম্বার অবশ্যই ঠিক ১১ ডিজিটের হতে হবে (এখন ${digits.length} ডিজিট আছে)।`
-            : `Phone number must be exactly 11 digits (currently ${digits.length} digits).`
+            ? `সঠিক ১১ ডিজিটের মোবাইল নাম্বার দিন (যেমন 017... বা +88017...)।`
+            : `Enter a valid 11-digit BD phone number (e.g. 017... or +88017...).`
           : isBn
           ? "সঠিক ফোন নাম্বার দিন।"
           : "Enter a valid phone number.",
@@ -148,10 +154,10 @@ export function NewLeadButton({
                   <span
                     className={cx(
                       "tabular text-[11px] font-semibold",
-                      isValid11Digits ? "text-jade" : digits.length > 0 ? "text-coral" : "text-muted",
+                      isValid11Digits ? "text-jade" : rawDigits.length > 0 ? "text-coral" : "text-muted",
                     )}
                   >
-                    {isValid11Digits ? "✓ 11/11" : `${digits.length}/11`}
+                    {isValid11Digits ? "✓ 11/11" : `${localDigitCount}/11`}
                   </span>
                 )}
               </div>
@@ -159,10 +165,10 @@ export function NewLeadButton({
                 ref={phoneRef}
                 name="phone"
                 type="tel"
-                inputMode="numeric"
+                inputMode="tel"
                 value={phoneInput}
                 onChange={(e) => {
-                  const raw = e.target.value.replace(/[^\d\s-]/g, "");
+                  const raw = e.target.value.replace(/[^\d+\s-]/g, "");
                   setPhoneInput(raw);
                   if (clientError) setClientError(null);
                 }}
@@ -170,7 +176,7 @@ export function NewLeadButton({
                 required
                 autoFocus
                 className={cx(
-                  !isValid11Digits && digits.length > 0 && "border-coral focus:border-coral focus:ring-coral/15",
+                  !isValid11Digits && rawDigits.length > 0 && "border-coral focus:border-coral focus:ring-coral/15",
                 )}
               />
               {require11DigitPhone && (
@@ -259,9 +265,19 @@ export function NewLeadButton({
           </Field>
 
           {(clientError || state.error) && (
-            <p role="alert" className="rounded-lg bg-coral-wash px-3 py-2 text-xs font-medium text-[#b23a17]">
-              {clientError || state.error}
-            </p>
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-coral/30 bg-coral-wash px-3 py-2 text-xs font-medium text-[#b23a17]">
+              <span>{clientError || state.error}</span>
+              {!clientError && state.duplicateLeadId && (
+                <Link
+                  href={`/leads/${state.duplicateLeadId}`}
+                  prefetch={false}
+                  onClick={() => setOpen(false)}
+                  className="inline-flex items-center gap-1 rounded-md bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-ink shadow-2xs ring-1 ring-coral/30 hover:bg-white transition"
+                >
+                  <span>{isBn ? "আগের লিড দেখুন →" : "Open Existing Lead →"}</span>
+                </Link>
+              )}
+            </div>
           )}
 
           {savedNotice && (

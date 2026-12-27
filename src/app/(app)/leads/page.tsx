@@ -7,6 +7,7 @@ import { activities, contacts, leads, pipelineStages, users, type LeadSource } f
 import { hasRole, requireUser } from "@/lib/auth";
 import { initials, money, sourceLabel } from "@/lib/format";
 import { getLanguage } from "@/lib/i18n-server";
+import { normalizePhone } from "@/lib/phone";
 import { leadScope } from "@/lib/scope";
 import { dayKey, elapsed, formatDate, formatTime, toLocalInput } from "@/lib/time";
 import { getWorkspaceConfig } from "@/lib/workspace";
@@ -41,7 +42,18 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
 
   if (sp.q) {
     const q = `%${sp.q.trim()}%`;
-    filters.push(or(ilike(leads.title, q), ilike(contacts.name, q), ilike(contacts.phone, q), ilike(contacts.email, q)));
+    const normQ = normalizePhone(sp.q);
+    filters.push(
+      normQ
+        ? or(
+            ilike(leads.title, q),
+            ilike(contacts.name, q),
+            ilike(contacts.phone, q),
+            ilike(contacts.email, q),
+            ilike(leads.normalizedPhone, `%${normQ}%`),
+          )
+        : or(ilike(leads.title, q), ilike(contacts.name, q), ilike(contacts.phone, q), ilike(contacts.email, q)),
+    );
   }
 
   const [stages, rows, team, [poolCount]] = await Promise.all([

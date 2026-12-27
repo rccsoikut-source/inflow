@@ -12,6 +12,7 @@ import {
 } from "@/db/schema";
 import type { ChannelRow } from "@/lib/channels";
 import { createLead, pickAssignee } from "@/lib/leads";
+import { formatBdLocalPhone, normalizePhone } from "@/lib/phone";
 
 type Sender = { externalId: string; name?: string; username?: string; avatarUrl?: string; phone?: string };
 
@@ -39,10 +40,21 @@ export async function resolveContact(channel: ChannelRow, sender: Sender) {
     return { contactId: existing.contactId, isNew: false };
   }
 
-  // WhatsApp ids are phone numbers → merge with a contact that already has this phone
+  // WhatsApp ids are phone numbers → normalize and merge with a contact that already has this phone
+  const normalized = normalizePhone(sender.phone);
   let contactId: string | undefined;
-  if (sender.phone) {
-    const [byPhone] = await db.select({ id: contacts.id }).from(contacts).where(eq(contacts.phone, sender.phone)).limit(1);
+  if (normalized || sender.phone) {
+    const [byPhone] = await db
+      .select({ id: contacts.id })
+      .from(contacts)
+      .where(
+        normalized && sender.phone
+          ? sql`(${contacts.normalizedPhone} = ${normalized} OR ${contacts.phone} = ${sender.phone})`
+          : normalized
+          ? eq(contacts.normalizedPhone, normalized)
+          : eq(contacts.phone, sender.phone!),
+      )
+      .limit(1);
     contactId = byPhone?.id;
   }
   let isNew = false;
@@ -51,7 +63,8 @@ export async function resolveContact(channel: ChannelRow, sender: Sender) {
       .insert(contacts)
       .values({
         name: sender.name || (sender.username ? `@${sender.username}` : `Unknown ${channel.platform.toLowerCase()} user`),
-        phone: sender.phone,
+        phone: sender.phone ? formatBdLocalPhone(sender.phone) : undefined,
+        normalizedPhone: normalized,
         avatarUrl: sender.avatarUrl,
       })
       .returning({ id: contacts.id });
@@ -145,6 +158,7 @@ export async function ingestInbound(input: {
   if (isNew && kind === "MESSAGE") {
     await createLead({
       contactId,
+      phone: sender.phone,
       title: `New enquiry via ${channel.platform === "FACEBOOK" ? "Messenger" : channel.platform === "INSTAGRAM" ? "Instagram" : "WhatsApp"}`,
       source: leadSourceFor[channel.platform],
       ownerId: conv!.assigneeId,
@@ -153,7 +167,7 @@ export async function ingestInbound(input: {
   } else {
     await db
       .update(leads)
-      .set({ lastContactAt: message.at })
+      .set({ lastContactAt: message.at, updatedAt: message.at })
       .where(and(eq(leads.contactId, contactId), sql`${leads.closedAt} is null`));
   }
 

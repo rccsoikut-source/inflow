@@ -2,6 +2,7 @@
 
 import clsx from "clsx";
 import { Check, MessageSquareText, Phone, Users } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useActionState, useEffect, useRef, useState, useTransition } from "react";
 import { Button, Field, Input, Select, Textarea } from "@/components/ui";
@@ -74,7 +75,18 @@ function SavedNote({ state }: { state: FormState }) {
     const t = setTimeout(() => setShow(false), 2200);
     return () => clearTimeout(t);
   }, [state]);
-  if (state.error) return <span role="alert" className="text-sm text-coral">{state.error}</span>;
+  if (state.error) {
+    return (
+      <span role="alert" className="inline-flex flex-wrap items-center gap-2 text-sm text-coral">
+        <span>{state.error}</span>
+        {state.duplicateLeadId && (
+          <Link href={`/leads/${state.duplicateLeadId}`} prefetch={false} className="font-semibold text-jade underline">
+            Open Existing Lead →
+          </Link>
+        )}
+      </span>
+    );
+  }
   return <span aria-live="polite" className={clsx("text-sm text-jade transition-opacity", show ? "opacity-100" : "opacity-0")}>Saved</span>;
 }
 

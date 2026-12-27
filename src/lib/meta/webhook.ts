@@ -200,6 +200,7 @@ async function handleLeadgen(channel: ChannelRow, v: Record<string, unknown>) {
   }
   await createLead({
     contactId,
+    phone: core.phone,
     title: formName ? `${formName}` : `Lead ad: ${lead.ad_name ?? lead.campaign_name ?? "Facebook"}`,
     source: "FACEBOOK_LEAD_AD",
     ownerId: await pickAssignee(),

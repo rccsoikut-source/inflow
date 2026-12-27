@@ -8,7 +8,8 @@ import { db } from "@/db";
 import { activities, contacts, leads, pipelineStages, users, type LeadSource, type Priority } from "@/db/schema";
 import { hasRole, requireRole, requireUser, type CurrentUser } from "@/lib/auth";
 import { sourceLabel } from "@/lib/format";
-import { createLead, topPosition } from "@/lib/leads";
+import { createLeadDetailed, findLeadByNormalizedPhone, topPosition, upsertReInquiry } from "@/lib/leads";
+import { formatBdLocalPhone, isValidBdPhone, normalizePhone } from "@/lib/phone";
 import { formatDateTime, zonedToUtc } from "@/lib/time";
 import { getWorkspaceConfig } from "@/lib/workspace";
 import { resolveCallStatus, resolveNeedLabel } from "@/lib/workspace-types";
@@ -62,8 +63,7 @@ const leadForm = z.object({
   phone: z
     .string()
     .trim()
-    .transform((v) => v.replace(/[\s-]/g, ""))
-    .refine((v) => v.length >= 6, "Enter a valid phone number."),
+    .refine((v) => v.replace(/\D/g, "").length >= 6, "Enter a valid phone number."),
   email: z.string().trim().email("That email doesn't look right.").optional().or(z.literal("")),
   title: z.string().trim().optional().default(""),
   value: z.coerce.number().int().min(0).optional().or(z.literal("")),
@@ -76,7 +76,14 @@ const leadForm = z.object({
   stayOpen: z.string().optional().default(""),
 });
 
-export type FormState = { error?: string; ok?: boolean; leadId?: string; savedAt?: number; stayOpen?: boolean };
+export type FormState = {
+  error?: string;
+  ok?: boolean;
+  leadId?: string;
+  duplicateLeadId?: string;
+  savedAt?: number;
+  stayOpen?: boolean;
+};
 
 export async function createManualLead(_: FormState, form: FormData): Promise<FormState> {
   const [user, ws] = await Promise.all([requireUser(), getWorkspaceConfig()]);
@@ -84,11 +91,38 @@ export async function createManualLead(_: FormState, form: FormData): Promise<Fo
   if (!parsed.success) return { error: parsed.error.issues[0]!.message };
   const d = parsed.data;
 
-  if (ws.require11DigitPhone && !/^\d{11}$/.test(d.phone)) {
-    return { error: "Phone number must be exactly 11 digits (e.g. 01712345678)." };
+  const normalized = normalizePhone(d.phone);
+  if (!normalized || normalized.length < 6) {
+    return { error: "Enter a valid phone number." };
+  }
+  if (ws.require11DigitPhone && !isValidBdPhone(d.phone)) {
+    return { error: "Phone number must be a valid 11-digit Bangladeshi number (e.g. 01712345678 or +8801712345678)." };
   }
 
-  const contactName = d.name || d.phone;
+  const displayPhone = formatBdLocalPhone(d.phone);
+  const userNote = d.note
+    ? `Collected from ${sourceLabel[d.source]} by ${user.name}: ${d.note}`
+    : `Collected from ${sourceLabel[d.source]} by ${user.name}`;
+
+  // Check duplicate by normalized_phone before creating contact or lead
+  const existing = await findLeadByNormalizedPhone(normalized);
+  if (existing) {
+    await upsertReInquiry(existing, {
+      source: d.source,
+      note: d.note ? `${d.note} (by ${user.name})` : `attempted by ${user.name}`,
+      userId: user.id,
+    });
+    revalidatePath("/leads");
+    revalidatePath(`/leads/${existing.lead.id}`);
+    revalidatePath("/");
+    return {
+      error: `Lead already exists under ${existing.ownerName} in ${existing.stageName}`,
+      duplicateLeadId: existing.lead.id,
+      savedAt: Date.now(),
+    };
+  }
+
+  const contactName = d.name || displayPhone;
   const dealTitle =
     d.title || (d.need ? resolveNeedLabel(d.need, "en", ws.needs) : `${sourceLabel[d.source]} Lead`);
 
@@ -99,13 +133,30 @@ export async function createManualLead(_: FormState, form: FormData): Promise<Fo
     ownerId = d.ownerId;
   }
 
-  const [contact] = await db
-    .insert(contacts)
-    .values({ name: contactName, phone: d.phone, email: d.email || null })
-    .returning({ id: contacts.id });
+  const [existingContact] = await db
+    .select({ id: contacts.id })
+    .from(contacts)
+    .where(eq(contacts.normalizedPhone, normalized))
+    .limit(1);
 
-  const lead = await createLead({
-    contactId: contact!.id,
+  const contactId = existingContact
+    ? existingContact.id
+    : (
+        await db
+          .insert(contacts)
+          .values({
+            name: contactName,
+            phone: displayPhone,
+            normalizedPhone: normalized,
+            email: d.email || null,
+          })
+          .returning({ id: contacts.id })
+      )[0]!.id;
+
+  const res = await createLeadDetailed({
+    contactId,
+    phone: displayPhone,
+    normalizedPhone: normalized,
     title: dealTitle,
     source: d.source,
     stageId: d.stageId,
@@ -113,16 +164,25 @@ export async function createManualLead(_: FormState, form: FormData): Promise<Fo
     ownerId,
     need: d.need || null,
     createdById: user.id,
-    note: d.note
-      ? `Collected from ${sourceLabel[d.source]} by ${user.name}: ${d.note}`
-      : `Collected from ${sourceLabel[d.source]} by ${user.name}`,
+    note: userNote,
   });
+
+  if (res?.duplicate) {
+    revalidatePath("/leads");
+    revalidatePath(`/leads/${res.lead.id}`);
+    revalidatePath("/");
+    return {
+      error: `Lead already exists under ${res.existingAssignee} in ${res.existingStage}`,
+      duplicateLeadId: res.lead.id,
+      savedAt: Date.now(),
+    };
+  }
 
   revalidatePath("/leads");
   revalidatePath("/");
   return {
     ok: true,
-    leadId: lead!.id,
+    leadId: res!.lead.id,
     savedAt: Date.now(),
     stayOpen: d.stayOpen === "1",
   };
@@ -198,24 +258,27 @@ export async function bulkImportLeads(input: {
   }
 
   let importedCount = 0;
+  let duplicateCount = 0;
   let skippedCount = 0;
   const errors: string[] = [];
+  const duplicates: { row: number; phone: string; leadId: string; assignee: string; stage: string }[] = [];
 
   for (let idx = 0; idx < input.rows.length; idx++) {
     const row = input.rows[idx]!;
-    const cleanPhone = (row.phone ?? "").replace(/[\s-]/g, "");
+    const normalized = normalizePhone(row.phone);
 
-    if (ws.require11DigitPhone && !/^\d{11}$/.test(cleanPhone)) {
+    if (ws.require11DigitPhone && !isValidBdPhone(row.phone)) {
       skippedCount++;
-      errors.push(`Row ${idx + 1} (${row.phone || "empty"}): Must be exactly 11 digits.`);
+      errors.push(`Row ${idx + 1} (${row.phone || "empty"}): Must be an 11-digit BD number (017... / +88017...).`);
       continue;
     }
-    if (!ws.require11DigitPhone && cleanPhone.length < 6) {
+    if (!ws.require11DigitPhone && (!normalized || normalized.length < 6)) {
       skippedCount++;
       errors.push(`Row ${idx + 1} (${row.phone || "empty"}): Invalid phone number.`);
       continue;
     }
 
+    const displayPhone = formatBdLocalPhone(row.phone);
     const src = parseSourceText(row.source, input.defaultSource);
 
     // Match need by id, English label, or Bengali label
@@ -231,18 +294,48 @@ export async function bulkImportLeads(input: {
       matchedNeed = found ? found.id : row.need.trim();
     }
 
-    const contactName = row.name?.trim() || cleanPhone;
+    const existing = await findLeadByNormalizedPhone(normalized);
+    if (existing) {
+      await upsertReInquiry(existing, {
+        source: src,
+        note: row.note?.trim() ? `Bulk import by ${user.name}: ${row.note.trim()}` : `Bulk import by ${user.name}`,
+        userId: user.id,
+      });
+      duplicateCount++;
+      duplicates.push({
+        row: idx + 1,
+        phone: displayPhone,
+        leadId: existing.lead.id,
+        assignee: existing.ownerName,
+        stage: existing.stageName,
+      });
+      continue;
+    }
+
+    const contactName = row.name?.trim() || displayPhone;
     const dealTitle =
       row.title?.trim() ||
       (matchedNeed ? resolveNeedLabel(matchedNeed, "en", ws.needs) : `${sourceLabel[src]} Lead`);
 
-    const [contact] = await db
-      .insert(contacts)
-      .values({ name: contactName, phone: cleanPhone })
-      .returning({ id: contacts.id });
+    const [existingContact] = await db
+      .select({ id: contacts.id })
+      .from(contacts)
+      .where(eq(contacts.normalizedPhone, normalized!))
+      .limit(1);
 
-    await createLead({
-      contactId: contact!.id,
+    const contactId = existingContact
+      ? existingContact.id
+      : (
+          await db
+            .insert(contacts)
+            .values({ name: contactName, phone: displayPhone, normalizedPhone: normalized })
+            .returning({ id: contacts.id })
+        )[0]!.id;
+
+    const res = await createLeadDetailed({
+      contactId,
+      phone: displayPhone,
+      normalizedPhone: normalized,
       title: dealTitle,
       source: src,
       stageId: input.defaultStageId,
@@ -254,6 +347,18 @@ export async function bulkImportLeads(input: {
         : `Bulk imported (${sourceLabel[src]}) by ${user.name}`,
     });
 
+    if (res?.duplicate) {
+      duplicateCount++;
+      duplicates.push({
+        row: idx + 1,
+        phone: displayPhone,
+        leadId: res.lead.id,
+        assignee: res.existingAssignee,
+        stage: res.existingStage,
+      });
+      continue;
+    }
+
     importedCount++;
   }
 
@@ -262,7 +367,9 @@ export async function bulkImportLeads(input: {
   return {
     ok: true,
     importedCount,
+    duplicateCount,
     skippedCount,
+    duplicates: duplicates.slice(0, 15),
     errors: errors.slice(0, 15),
   };
 }
@@ -333,10 +440,32 @@ export async function updateContact(contactId: string, leadId: string, _: FormSt
     .safeParse(Object.fromEntries(form));
   if (!parsed.success) return { error: parsed.error.issues[0]!.message };
   const d = parsed.data;
+  const normalized = normalizePhone(d.phone);
+  if (normalized) {
+    const existing = await findLeadByNormalizedPhone(normalized);
+    if (existing && existing.lead.id !== leadId) {
+      return {
+        error: `Lead already exists under ${existing.ownerName} in ${existing.stageName}`,
+        duplicateLeadId: existing.lead.id,
+      };
+    }
+  }
+  const displayPhone = d.phone ? formatBdLocalPhone(d.phone) : null;
   await db
     .update(contacts)
-    .set({ name: d.name, phone: d.phone || null, email: d.email || null, company: d.company || null, updatedAt: new Date() })
+    .set({
+      name: d.name,
+      phone: displayPhone,
+      normalizedPhone: normalized,
+      email: d.email || null,
+      company: d.company || null,
+      updatedAt: new Date(),
+    })
     .where(eq(contacts.id, contactId));
+  await db
+    .update(leads)
+    .set({ normalizedPhone: normalized, updatedAt: new Date() })
+    .where(eq(leads.id, leadId));
   revalidatePath(`/leads/${leadId}`);
   revalidatePath("/leads");
   revalidatePath("/calendar");
