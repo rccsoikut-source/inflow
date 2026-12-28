@@ -6,9 +6,9 @@ import { Avatar, Card, ChannelGlyph, cx } from "@/components/ui";
 import { db } from "@/db";
 import { activities, leads, pipelineStages, users } from "@/db/schema";
 import { hasRole, requireUser } from "@/lib/auth";
-import { money, sourceLabel, sourcePlatform } from "@/lib/format";
+import { initials, money, sourceLabel, sourcePlatform } from "@/lib/format";
 import { getLanguage } from "@/lib/i18n-server";
-import { formatDateTime, toLocalInput } from "@/lib/time";
+import { elapsed, formatDateTime, toLocalInput } from "@/lib/time";
 import { getWorkspaceConfig } from "@/lib/workspace";
 import { resolveCallStatus, resolveNeedLabel } from "@/lib/workspace-types";
 import { AssignFollowUpButton, ClaimLeadButton } from "../assign-controls";
@@ -32,7 +32,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
       contact: true,
       stage: true,
       owner: { columns: { id: true, name: true } },
-      activities: { orderBy: desc(activities.createdAt), with: { user: { columns: { name: true } } } },
+      activities: { orderBy: desc(activities.createdAt), with: { user: { columns: { id: true, name: true, avatarUrl: true } } } },
     },
   });
   if (!lead) notFound();
@@ -121,7 +121,11 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
       {editable ? (
         <StageStepper leadId={lead.id} stages={stages} current={lead.stageId} />
       ) : (
-        <p className="rounded-lg bg-amber-wash px-4 py-3 text-sm text-[#8a5e00]">This lead belongs to {lead.owner?.name}. You can view it, but only they or a manager can change it.</p>
+        <p className="rounded-lg bg-amber-wash px-4 py-3 text-sm text-[#8a5e00]">
+          {isBn
+            ? `এই লিডটি ${lead.owner?.name}-এর দায়িত্বে আছে। আপনি নিচে টিম নোট/মন্তব্য যোগ করতে পারবেন, তবে স্টেজ, প্রায়োরিটি বা মালিকানা শুধু দায়িত্বপ্রাপ্ত এজেন্ট বা ম্যানেজার পরিবর্তন করতে পারবেন।`
+            : `This lead belongs to ${lead.owner?.name}. You can view details and post a Team Note below, while stage, priority, and ownership changes remain limited to ${lead.owner?.name} or a manager.`}
+        </p>
       )}
       {lead.stage.kind === "LOST" && lead.lostReason && <p className="mt-2 text-sm text-muted">Lost reason: {lead.lostReason}</p>}
 
@@ -157,18 +161,40 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
 
           <section>
             <h2 className="pb-3 text-lg font-semibold">{isBn ? "নোট ও অ্যাক্টিভিটি টাইমলাইন" : "Notes & Activity Timeline"}</h2>
-            {editable && <ActivityComposer leadId={lead.id} />}
+            <ActivityComposer
+              leadId={lead.id}
+              isTeamNote={!editable}
+              ownerName={lead.owner?.name ?? null}
+              lang={lang}
+            />
             <ol className="relative mt-5 space-y-5 before:absolute before:bottom-2 before:left-[5px] before:top-2 before:w-px before:bg-line">
               {lead.activities.map((a) => {
                 const metaStatus = a.meta?.callStatus ? resolveCallStatus(a.meta.callStatus, ws.callStatuses) : undefined;
                 const metaNeed = a.meta?.need ? resolveNeedLabel(a.meta.need, lang, ws.needs) : "";
+                const isCommentActivity = ["NOTE", "CALL", "MEETING"].includes(a.type);
+                const isTeamNote =
+                  a.meta?.isTeamNote === "true" ||
+                  Boolean(lead.ownerId && a.user?.id && a.user.id !== lead.ownerId && isCommentActivity);
+                const authorName = a.user?.name ?? "Inflow";
                 return (
                   <li key={a.id} className="relative pl-7">
-                    <span className={`absolute left-0 top-1.5 h-[11px] w-[11px] rounded-full ring-4 ring-canvas ${activityTone[a.type] ?? "bg-faint"}`} />
-                    <p className="text-[13px] text-muted">
-                      <span className="font-semibold text-ink">{a.user?.name ?? "Inflow"}</span>{" "}
-                      {a.type === "CALL" ? "logged a call" : a.type === "MEETING" ? "logged a meeting" : a.type === "NOTE" ? "added a note" : ""} · {formatDateTime(a.createdAt)}
-                    </p>
+                    <span className={`absolute left-0 top-1.5 h-[11px] w-[11px] rounded-full ring-4 ring-canvas ${isTeamNote ? "bg-sky-500" : activityTone[a.type] ?? "bg-faint"}`} />
+                    <div className="flex flex-wrap items-center gap-1.5 text-[13px] text-muted">
+                      <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-ink/10 px-1 text-[10px] font-semibold text-ink-2">
+                        {initials(authorName)}
+                      </span>
+                      <span className="font-semibold text-ink">{authorName}</span>
+                      <span>
+                        {a.type === "CALL" ? "logged a call" : a.type === "MEETING" ? "logged a meeting" : a.type === "NOTE" ? "added a note" : ""}
+                      </span>
+                      {isTeamNote && (
+                        <span className="inline-flex items-center rounded-full bg-sky-50 px-2 py-0.5 text-[10.5px] font-semibold text-sky-700 ring-1 ring-inset ring-sky-200">
+                          Team Note
+                        </span>
+                      )}
+                      <span>· {elapsed(a.createdAt)} ago</span>
+                      <span className="text-[11px] text-faint">({formatDateTime(a.createdAt)})</span>
+                    </div>
                     {a.meta && (metaStatus || metaNeed) && (
                       <div className="mt-1.5 flex flex-wrap gap-1.5">
                         {metaStatus && (
@@ -183,7 +209,17 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
                         )}
                       </div>
                     )}
-                    <p className={`mt-1.5 whitespace-pre-wrap ${["NOTE", "CALL", "MEETING"].includes(a.type) ? "rounded-[10px] bg-surface px-3.5 py-2.5 ring-1 ring-line-soft" : "text-ink-2"}`}>{a.body}</p>
+                    <p
+                      className={`mt-1.5 whitespace-pre-wrap ${
+                        isCommentActivity
+                          ? isTeamNote
+                            ? "rounded-[10px] border-l-2 border-l-sky-500 bg-sky-50/40 px-3.5 py-2.5 ring-1 ring-sky-200/70"
+                            : "rounded-[10px] bg-surface px-3.5 py-2.5 ring-1 ring-line-soft"
+                          : "text-ink-2"
+                      }`}
+                    >
+                      {a.body}
+                    </p>
                   </li>
                 );
               })}
@@ -199,6 +235,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
               leadId={lead.id}
               team={team}
               canAssign={canManage}
+              disabled={!editable}
               initial={{
                 title: lead.title,
                 value: lead.value?.toString() ?? "",
@@ -210,7 +247,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
           </Card>
           <Card className="p-5">
             <h2 className="pb-4 text-base font-semibold">Contact</h2>
-            <ContactForm contactId={lead.contactId} leadId={lead.id}
+            <ContactForm contactId={lead.contactId} leadId={lead.id} disabled={!editable}
               initial={{ name: lead.contact.name, phone: lead.contact.phone ?? "", email: lead.contact.email ?? "", company: lead.contact.company ?? "" }} />
           </Card>
           {lead.formAnswers && (

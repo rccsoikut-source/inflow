@@ -14,9 +14,14 @@ import { formatDateTime, zonedToUtc } from "@/lib/time";
 import { getWorkspaceConfig } from "@/lib/workspace";
 import { resolveCallStatus, resolveNeedLabel } from "@/lib/workspace-types";
 
-async function loadLeadFor(user: CurrentUser, leadId: string) {
+async function loadExistingLead(leadId: string) {
   const [lead] = await db.select().from(leads).where(eq(leads.id, leadId)).limit(1);
   if (!lead) throw new Error("Lead not found.");
+  return lead;
+}
+
+async function loadLeadFor(user: CurrentUser, leadId: string) {
+  const lead = await loadExistingLead(leadId);
   if (user.role === "AGENT" && lead.ownerId && lead.ownerId !== user.id) {
     throw new Error("This lead belongs to a teammate. Ask a manager to reassign it.");
   }
@@ -414,12 +419,20 @@ export async function updateLead(leadId: string, _: FormState, form: FormData): 
 
 export async function addActivity(leadId: string, _: FormState, form: FormData): Promise<FormState> {
   const user = await requireUser();
-  await loadLeadFor(user, leadId);
+  const lead = await loadExistingLead(leadId);
   const body = String(form.get("body") ?? "").trim();
   const type = z.enum(["NOTE", "CALL", "MEETING"]).catch("NOTE").parse(form.get("type"));
   if (!body) return { error: "Write something first." };
-  await log(leadId, user.id, type, body);
-  if (type !== "NOTE") await db.update(leads).set({ lastContactAt: new Date() }).where(eq(leads.id, leadId));
+
+  const isTeamNote = Boolean(lead.ownerId && lead.ownerId !== user.id);
+  await log(leadId, user.id, type, body, isTeamNote ? { isTeamNote: "true" } : undefined);
+
+  const now = new Date();
+  await db
+    .update(leads)
+    .set(type !== "NOTE" ? { lastContactAt: now, updatedAt: now } : { updatedAt: now })
+    .where(eq(leads.id, leadId));
+
   revalidatePath(`/leads/${leadId}`);
   revalidatePath("/leads");
   revalidatePath("/calendar");

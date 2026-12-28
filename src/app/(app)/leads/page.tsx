@@ -1,5 +1,5 @@
 import { and, asc, count, desc, eq, ilike, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
-import { LayoutGrid, List } from "lucide-react";
+import { Bell, LayoutGrid, List } from "lucide-react";
 import Link from "next/link";
 import { Card, EmptyState, PageHeader, Select, buttonClass, cx } from "@/components/ui";
 import { db } from "@/db";
@@ -83,11 +83,15 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
 
   // Fetch only the single newest comment per lead, and only for the board view
   const leadIds = view === "board" ? rows.map((r) => r.lead.id) : [];
+  const ownerByLeadId = new Map(rows.map((r) => [r.lead.id, r.lead.ownerId]));
   const commentRows = leadIds.length
     ? await db
         .selectDistinctOn([activities.leadId], {
           leadId: activities.leadId,
+          userId: activities.userId,
+          type: activities.type,
           body: activities.body,
+          meta: activities.meta,
           createdAt: activities.createdAt,
           userName: users.name,
         })
@@ -111,12 +115,26 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
     // Show the human note portion before "[Status: ...]" if present, falling back to full text
     const noteBeforeMeta = raw.split(/\n\n\[Status:/)[0]?.trim() || raw;
     const snippet = noteBeforeMeta.replace(/\s+/g, " ");
+    const leadOwnerId = ownerByLeadId.get(c.leadId) ?? null;
+    const isTeamNote =
+      c.meta?.isTeamNote === "true" ||
+      Boolean(
+        leadOwnerId &&
+          c.userId &&
+          c.userId !== leadOwnerId &&
+          (c.type === "NOTE" || c.type === "CALL" || c.type === "MEETING"),
+      );
+    const isUnreadForOwner = Boolean(
+      leadOwnerId === user.id && c.userId && c.userId !== user.id && isTeamNote,
+    );
     lastCommentByLead.set(c.leadId, {
       body: snippet,
       fullText: raw,
       authorName: c.userName ?? null,
       authorInitials: c.userName ? initials(c.userName) : null,
       timeAgo: `${elapsed(c.createdAt)} ago`,
+      isTeamNote,
+      isUnreadForOwner,
     });
   }
 
@@ -151,6 +169,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
       lastComment: lastCommentByLead.get(lead.id) ?? null,
     };
   });
+  const teamUpdatedLeads = boardLeads.filter((l) => l.lastComment?.isUnreadForOwner);
   const stageMap = new Map(stages.map((s) => [s.id, s]));
   const openValue = rows.filter((r) => stageMap.get(r.lead.stageId)?.kind === "OPEN").reduce((a, r) => a + (r.lead.value ?? 0), 0);
   const qs = (patch: Partial<Search>) => {
@@ -279,6 +298,36 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
           ))}
         </div>
       </form>
+
+      {teamUpdatedLeads.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-sky-200 bg-sky-50/75 px-3 py-2 text-xs text-sky-900">
+          <span className="inline-flex items-center gap-1.5 font-medium text-sky-800">
+            <span className="relative flex h-2 w-2">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-sky-400 opacity-75" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-sky-600" />
+            </span>
+            <Bell size={13} className="text-sky-600" />
+            {isBn
+              ? `আপনার লিডে টিমের নতুন নোট (${teamUpdatedLeads.length}):`
+              : `${teamUpdatedLeads.length} new team note${teamUpdatedLeads.length > 1 ? "s" : ""} on your leads:`}
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {teamUpdatedLeads.slice(0, 4).map((l) => (
+              <Link
+                key={l.id}
+                href={`/leads/${l.id}`}
+                prefetch={false}
+                className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-sky-800 transition hover:border-sky-300 hover:bg-sky-100/60"
+              >
+                <span className="truncate max-w-36">{l.title || l.contactName || l.contactPhone}</span>
+                {l.lastComment?.authorName && (
+                  <span className="text-sky-600">· {l.lastComment.authorName.split(" ")[0]}</span>
+                )}
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
 
       {view === "board" ? (
         <Board

@@ -41,6 +41,8 @@ export type BoardLead = {
     authorName: string | null;
     authorInitials: string | null;
     timeAgo: string;
+    isTeamNote?: boolean;
+    isUnreadForOwner?: boolean;
   } | null;
 };
 export type BoardStage = { id: string; name: string; color: string; kind: "OPEN" | "WON" | "LOST" };
@@ -428,23 +430,65 @@ function CardBody({
             title={lead.lastComment.fullText}
             className={clsx(
               "mt-2.5 flex items-start gap-1.5 rounded-lg border px-2 py-1.5 text-xs text-slate-500",
-              isHigh ? "border-purple-200/70 bg-white/70" : "border-line-soft/80 bg-sunk/60",
+              lead.lastComment.isUnreadForOwner
+                ? "border-sky-300 bg-sky-50/75"
+                : lead.lastComment.isTeamNote
+                  ? "border-sky-200/80 bg-sky-50/40"
+                  : isHigh
+                    ? "border-purple-200/70 bg-white/70"
+                    : "border-line-soft/80 bg-sunk/60",
             )}
           >
-            <MessageSquare size={12} className="mt-0.5 shrink-0 text-slate-400" />
+            <MessageSquare
+              size={12}
+              className={clsx(
+                "mt-0.5 shrink-0",
+                lead.lastComment.isTeamNote || lead.lastComment.isUnreadForOwner
+                  ? "text-sky-600"
+                  : "text-slate-400",
+              )}
+            />
             <div className="min-w-0 flex-1">
-              <p className="line-clamp-2 break-words text-[11.5px] leading-snug text-slate-600">
-                {lead.lastComment.body}
-              </p>
-              {(lead.lastComment.authorInitials || lead.lastComment.timeAgo) && (
+              <div className="flex items-start justify-between gap-1.5">
+                <p className="line-clamp-2 min-w-0 flex-1 break-words text-[11.5px] leading-snug text-slate-600">
+                  {lead.lastComment.body}
+                </p>
+                {lead.lastComment.isUnreadForOwner && (
+                  <span
+                    title="New team note on your assigned lead"
+                    className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-full bg-sky-600 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-white"
+                  >
+                    <span className="relative flex h-1.5 w-1.5">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-sky-200 opacity-85" />
+                      <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-white" />
+                    </span>
+                    New
+                  </span>
+                )}
+              </div>
+              {(lead.lastComment.authorInitials ||
+                lead.lastComment.timeAgo ||
+                lead.lastComment.isTeamNote) && (
                 <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-400">
                   {lead.lastComment.authorInitials && (
-                    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-ink/10 px-1 text-[9.5px] font-semibold text-ink-2">
+                    <span
+                      className={clsx(
+                        "inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9.5px] font-semibold",
+                        lead.lastComment.isTeamNote
+                          ? "bg-sky-100 text-sky-700"
+                          : "bg-ink/10 text-ink-2",
+                      )}
+                    >
                       {lead.lastComment.authorInitials}
                     </span>
                   )}
                   {lead.lastComment.authorName && (
                     <span className="truncate">{lead.lastComment.authorName.split(" ")[0]}</span>
+                  )}
+                  {lead.lastComment.isTeamNote && (
+                    <span className="shrink-0 rounded-full bg-sky-100 px-1.5 py-[1px] text-[9px] font-medium text-sky-700">
+                      Team Note
+                    </span>
                   )}
                   {lead.lastComment.timeAgo && (
                     <span className="tabular ml-auto shrink-0">{lead.lastComment.timeAgo}</span>

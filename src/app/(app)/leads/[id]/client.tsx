@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useActionState, useEffect, useRef, useState, useTransition } from "react";
 import { Button, Field, Input, Select, Textarea } from "@/components/ui";
+import type { Language } from "@/lib/i18n";
 import { addActivity, moveLead, updateContact, updateLead, type FormState } from "../actions";
 import { LostReasonDialog } from "../board";
 
@@ -91,55 +92,64 @@ function SavedNote({ state }: { state: FormState }) {
 }
 
 export function DealForm({
-  leadId, initial, team, canAssign,
+  leadId, initial, team, canAssign, disabled = false,
 }: {
   leadId: string;
   initial: { title: string; value: string; temperature: string; ownerId: string; nextFollowUpAt: string };
   team: { id: string; name: string }[];
   canAssign: boolean;
+  disabled?: boolean;
 }) {
   const [state, action, pending] = useActionState<FormState, FormData>(updateLead.bind(null, leadId), {});
   return (
     <form action={action} className="space-y-4">
-      <Field label="Deal"><Input name="title" defaultValue={initial.title} required /></Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Value (৳)"><Input name="value" defaultValue={initial.value} inputMode="numeric" /></Field>
-        <Field label="Temperature">
-          <Select name="temperature" defaultValue={initial.temperature}>
-            <option value="HOT">Hot</option><option value="WARM">Warm</option><option value="COLD">Cold</option>
+      <fieldset disabled={disabled} className="space-y-4 disabled:opacity-75">
+        <Field label="Deal"><Input name="title" defaultValue={initial.title} required /></Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Value (৳)"><Input name="value" defaultValue={initial.value} inputMode="numeric" /></Field>
+          <Field label="Temperature">
+            <Select name="temperature" defaultValue={initial.temperature}>
+              <option value="HOT">Hot</option><option value="WARM">Warm</option><option value="COLD">Cold</option>
+            </Select>
+          </Field>
+        </div>
+        <Field label="Owner">
+          <Select name="ownerId" defaultValue={initial.ownerId} disabled={!canAssign || disabled}>
+            <option value="">Unassigned</option>
+            {team.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
           </Select>
         </Field>
-      </div>
-      <Field label="Owner">
-        <Select name="ownerId" defaultValue={initial.ownerId} disabled={!canAssign}>
-          <option value="">Unassigned</option>
-          {team.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-        </Select>
-      </Field>
-      {!canAssign && <input type="hidden" name="ownerId" value={initial.ownerId} />}
-      <Field label="Next follow-up" hint="You'll see it on Today when it's due.">
-        <Input name="nextFollowUpAt" type="datetime-local" defaultValue={initial.nextFollowUpAt} />
-      </Field>
-      <div className="flex items-center gap-3">
-        <Button variant="primary" disabled={pending}>{pending ? "Saving…" : "Save deal"}</Button>
-        <SavedNote state={state} />
-      </div>
+        {!canAssign && <input type="hidden" name="ownerId" value={initial.ownerId} />}
+        <Field label="Next follow-up" hint="You'll see it on Today when it's due.">
+          <Input name="nextFollowUpAt" type="datetime-local" defaultValue={initial.nextFollowUpAt} />
+        </Field>
+        {!disabled && (
+          <div className="flex items-center gap-3">
+            <Button variant="primary" disabled={pending}>{pending ? "Saving…" : "Save deal"}</Button>
+            <SavedNote state={state} />
+          </div>
+        )}
+      </fieldset>
     </form>
   );
 }
 
-export function ContactForm({ contactId, leadId, initial }: { contactId: string; leadId: string; initial: { name: string; phone: string; email: string; company: string } }) {
+export function ContactForm({ contactId, leadId, initial, disabled = false }: { contactId: string; leadId: string; initial: { name: string; phone: string; email: string; company: string }; disabled?: boolean }) {
   const [state, action, pending] = useActionState<FormState, FormData>(updateContact.bind(null, contactId, leadId), {});
   return (
     <form action={action} className="space-y-3">
-      <Field label="Name"><Input name="name" defaultValue={initial.name} required /></Field>
-      <Field label="Phone"><Input name="phone" type="tel" defaultValue={initial.phone} /></Field>
-      <Field label="Email"><Input name="email" type="email" defaultValue={initial.email} /></Field>
-      <Field label="Company"><Input name="company" defaultValue={initial.company} /></Field>
-      <div className="flex items-center gap-3">
-        <Button disabled={pending}>{pending ? "Saving…" : "Save contact"}</Button>
-        <SavedNote state={state} />
-      </div>
+      <fieldset disabled={disabled} className="space-y-3 disabled:opacity-75">
+        <Field label="Name"><Input name="name" defaultValue={initial.name} required /></Field>
+        <Field label="Phone"><Input name="phone" type="tel" defaultValue={initial.phone} /></Field>
+        <Field label="Email"><Input name="email" type="email" defaultValue={initial.email} /></Field>
+        <Field label="Company"><Input name="company" defaultValue={initial.company} /></Field>
+        {!disabled && (
+          <div className="flex items-center gap-3">
+            <Button disabled={pending}>{pending ? "Saving…" : "Save contact"}</Button>
+            <SavedNote state={state} />
+          </div>
+        )}
+      </fieldset>
     </form>
   );
 }
@@ -150,8 +160,19 @@ const kinds = [
   { v: "MEETING", label: "Meeting", icon: Users },
 ] as const;
 
-export function ActivityComposer({ leadId }: { leadId: string }) {
+export function ActivityComposer({
+  leadId,
+  isTeamNote = false,
+  ownerName,
+  lang = "en",
+}: {
+  leadId: string;
+  isTeamNote?: boolean;
+  ownerName?: string | null;
+  lang?: Language;
+}) {
   const router = useRouter();
+  const isBn = lang === "bn";
   const [kind, setKind] = useState<(typeof kinds)[number]["v"]>("NOTE");
   const [state, action, pending] = useActionState<FormState, FormData>(addActivity.bind(null, leadId), {});
   const ref = useRef<HTMLFormElement>(null);
@@ -163,11 +184,45 @@ export function ActivityComposer({ leadId }: { leadId: string }) {
       router.refresh();
     }
   }, [state, router]);
+
+  const placeholder = isTeamNote
+    ? isBn
+      ? `${ownerName ? `${ownerName}-এর` : "দায়িত্বপ্রাপ্ত এজেন্টের"} লিডের জন্য টিম নোট বা মন্তব্য লিখুন…`
+      : `Add a collaborative team note for ${ownerName ?? "the assigned agent"}…`
+    : kind === "CALL"
+    ? "What did you talk about?"
+    : kind === "MEETING"
+    ? "Who did you meet and what was agreed?"
+    : "Add a note for the team";
+
   return (
-    <form ref={ref} action={action} className="rounded-[12px] border border-line bg-surface focus-within:border-jade focus-within:ring-3 focus-within:ring-jade/15">
+    <form
+      ref={ref}
+      action={action}
+      className={clsx(
+        "rounded-[12px] border bg-surface focus-within:ring-3",
+        isTeamNote
+          ? "border-sky-200 focus-within:border-sky-500 focus-within:ring-sky-500/15"
+          : "border-line focus-within:border-jade focus-within:ring-jade/15",
+      )}
+    >
       <input type="hidden" name="type" value={kind} />
-      <Textarea name="body" rows={3} placeholder={kind === "CALL" ? "What did you talk about?" : kind === "MEETING" ? "Who did you meet and what was agreed?" : "Add a note for the team"}
-        className="border-0 shadow-none ring-0 hover:border-0 focus:ring-0" />
+      {isTeamNote && (
+        <div className="flex items-center justify-between gap-2 border-b border-sky-100 bg-sky-50/60 px-3 py-1.5 text-[11.5px] font-medium text-sky-800 rounded-t-[11px]">
+          <span className="inline-flex items-center gap-1.5">
+            <Users size={12} />
+            {isBn
+              ? `টিম নোট (${ownerName ? `দায়িত্বে: ${ownerName}` : "সহযোগী মন্তব্য"})`
+              : `Collaborative Team Note${ownerName ? ` · notifies ${ownerName}` : ""}`}
+          </span>
+        </div>
+      )}
+      <Textarea
+        name="body"
+        rows={3}
+        placeholder={placeholder}
+        className="border-0 shadow-none ring-0 hover:border-0 focus:ring-0"
+      />
       <div className="flex items-center gap-1 border-t border-line-soft px-2 py-2">
         {kinds.map(({ v, label, icon: Icon }) => (
           <button key={v} type="button" onClick={() => setKind(v)} aria-pressed={kind === v}
@@ -176,7 +231,15 @@ export function ActivityComposer({ leadId }: { leadId: string }) {
           </button>
         ))}
         {state.error && <span className="ml-2 text-sm text-coral">{state.error}</span>}
-        <Button variant="primary" size="sm" className="ml-auto" disabled={pending}>{kind === "NOTE" ? "Add note" : `Log ${kind.toLowerCase()}`}</Button>
+        <Button variant="primary" size="sm" className="ml-auto" disabled={pending}>
+          {isTeamNote
+            ? isBn
+              ? "টিম নোট যোগ করুন"
+              : "Add Team Note"
+            : kind === "NOTE"
+            ? "Add note"
+            : `Log ${kind.toLowerCase()}`}
+        </Button>
       </div>
     </form>
   );
